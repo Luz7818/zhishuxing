@@ -1249,3 +1249,23 @@ LLM 自动挂载/直连化、动作协议、Dock 布局重构、导航页地图�
   0 告警,退出码 0;`python -m zhishuxing.cli smoke` → `Web smoke test passed.`
   退出码 0;`node --check app.js` 过。
 - 版本号与 pyproject 不动(未发版);绝不 push,推送等人确认。
+
+## 2026-11-15 · v2.12.0 追补:概览「四步上手」连接线穿字修复(人工走查首报)
+
+### Fixed(修复)
+
+- **连接虚线穿过步骤标题**:概览「四步上手」的步骤连接线原画在列内
+  `.step::after`(absolute `top:14px`、`left:44px→right:10px`),与标题 `.s-t`
+  同一水平带必然穿字(用户人工走查实测发现;先于本批的既有形态,非 2.12.0
+  各批引入)。改为列间沟槽布线:`.steps` 显式 `column-gap:24px` 承接原
+  `padding-right:22px` 的间距,连接线改 `.step:not(:first-child)::before`
+  负偏移 24px 只走沟槽——圆点-圆点串联,不依赖底色遮罩,明暗主题通用;
+  1100px 断点改隐藏行首连接线(`:nth-child(2n+1)`),640px 单列全隐;
+  style v=6.14→6.15 缓存穿透(b753014)。
+
+### 验证(实跑)
+
+- `python -m pytest` **267 passed**;`python -m pyflakes src/ scripts/ tests/`
+  0 告警;serve 重启后首页引用 `style.css?v=6.15`,浏览器实测(IAB 1280×720)
+  连接线走列间、标题无穿字。
+- 版本号与 pyproject 不动(修复随 2.12.0 未推送批次);绝不 push,推送等人确认。

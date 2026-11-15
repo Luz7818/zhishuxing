@@ -115,7 +115,7 @@
 | Python 要求 | `>=3.10`（CI 只跑 3.11/3.12） | `pyproject.toml` 的 `requires-python` |
 | 许可证 | Proprietary，全文在根目录 LICENSE（教学/科研内部使用，第三方需书面授权） | `git ls-files "*LICENSE*"` 恰好 1 行 |
 | 运行时依赖 | `numpy`、`matplotlib`、`flask`、`waitress`、`requests` | `pyproject.toml` 的 `dependencies` |
-| 可选依赖 | `[train]` → torch + tensorboard；`[llm]` → openai；`[dev]` → pytest。`mlagents_envs` 不在任何一格里 | `python -c "import importlib.metadata as m;print(m.requires('zhishuxing'))"` |
+| 可选依赖 | `[train]` → torch + tensorboard；`[llm]` → openai；`[desktop]` → pywebview（桌面版窗口壳）；`[dev]` → pytest + Pillow。`mlagents_envs` 不在任何一格里 | `python -c "import importlib.metadata as m;print(m.requires('zhishuxing'))"` |
 
 ## 已知坑（省下一次的调查时间）
 

@@ -52,8 +52,8 @@
 | `data/` 下 `outputs/`、`model/`、`runs/` | 运行时产物 | 全部 gitignore，首次运行自动建目录 |
 | `web/mobile/` | 移动端 PWA | 由 `/mobile` 同源托管；无构建步骤 |
 | `unity/` | Unity 侧智能体脚本与接入说明 | **不是可构建工程**，没有 Assets/ProjectSettings |
-| `scripts/` | 工具脚本：品牌 PNG 图标渲染（`render_brand_assets.py`）与 Windows exe 打包（`build_exe.py`） | 渲染需要 Pillow（已在 dev 组）；打包需要 pyinstaller |
-| `packaging/` | Windows 单文件 exe 的打包资产：`exe_entry.py` 打包入口 + `app.ico`、`_build_version.txt` 两个生成物 | 后两者由 `build_exe.py` 生成，勿手改 |
+| `scripts/` | 仓库级工具脚本：品牌 PNG 图标渲染（`render_brand_assets.py`）与厂商侧授权签发（`make_license.py`） | 渲染需要 Pillow（已在 dev 组）；签发工具不进 Docker 镜像与交付包 |
+| `packaging/` | Windows 交付物打包一条链：构建入口（`build_exe.py` onedir 桌面 / onefile 浏览器两模式）、便携 zip（`package_zip.py`）、私有化 Docker 交付包（`build_deploy.py`）、冻结引导与入口（`bootstrap.py` / `desktop_entry.py` / `exe_entry.py`）与 compose 模板 | `app.ico`、`_build_version.txt` 两个生成物勿手改；目录不在 pyflakes 门禁内，改入口要手动 `python -m pyflakes packaging/` |
 | `tests/` | pytest 套件 | `test_settings.py` 一个文件占 100 个用例 |
 | `legacy/code_optimization/` | 行人仿真向量化基准与报告 | 跑基准会重写入库的 `benchmark_results.json` |
 | `legacy/ui/` | 迁移前的 Streamlit 原型 | 不参与测试，也不在 pyflakes 门禁里 |

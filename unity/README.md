@@ -126,7 +126,7 @@ zhishuxing analyze --report reward
 ## 和谁打交道
 
 - **上游**：`rl/envs.py` 用 `mlagents_envs` 读场景注册的 `Behavior Parameters`，行为名、观测长度、
-  动作长度都由 Unity 侧决定（复核：`grep -n "behavior_specs" src/zhishuxing/rl/envs.py`，55 与 60 行）。
+  动作长度都由 Unity 侧决定（复核：`grep -n "behavior_specs" src/zhishuxing/rl/envs.py`，75 与 80 行）。
 - **下游**：`rl/runner.py` 把 TensorBoard 日志写 `data/runs/`、评估奖励写 `data/outputs/*.npy`、
   actor 权重写 `data/model/`；`rl/runtime.py` 再按文件名规则读回来喂 `core/simulation.py`
   （复核：`grep -n "cfg.paths.runs_dir\|cfg.paths.outputs\|cfg.paths.model_dir" src/zhishuxing/rl/runner.py`）。

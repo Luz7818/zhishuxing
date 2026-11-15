@@ -13,7 +13,7 @@
 
 | 文件 | 干什么 | 备注 |
 |---|---|---|
-| `mobile_app.html` | 单文件 PWA：对话流（气泡消息/需求档案/经验引用/动作信封）、结构化路线、站内导航 Canvas、客流提示、三态深色模式；语音输入（Web Speech）、系统分享、PWA 安装引导、触感反馈；「星穹站台」背景（天穹纵深/四球呼吸光层/胶片颗粒/光点巡航） | 2410 行（复核：`wc -l web/mobile/mobile_app.html`），样式与脚本内联；入口 URL 是 `/mobile` |
+| `mobile_app.html` | 单文件 PWA：对话流（气泡消息/需求档案/经验引用/动作信封）、结构化路线、站内导航 Canvas、客流提示、三态深色模式；语音输入（Web Speech）、系统分享、PWA 安装引导、触感反馈；「星穹站台」背景（天穹纵深/四球呼吸光层/胶片颗粒/光点巡航） | 2426 行（复核：`wc -l web/mobile/mobile_app.html`），样式与脚本内联；入口 URL 是 `/mobile` |
 | `manifest.webmanifest` | 安装清单：名称、`start_url`、主题色 `#4f46e5`、3 个图标 | `start_url` 指向同目录的 `mobile_app.html` |
 | `sw.js` | ServiceWorker：预缓存 9 个静态资源，`/api/`、`/outputs/` 与壳文档（mobile_app.html/manifest）走网络优先 | 缓存名 `zhishuxing-mobile-v15`，改了静态资源要一起升版本号 |
 | `icon-192.png`、`icon-512.png`、`icon-maskable-512.png`、`apple-touch-icon.png`、`splash-logo.png` | 安装与启动屏图标 | **生成物**：`python scripts/render_brand_assets.py` |
@@ -60,7 +60,8 @@ zhishuxing serve --host 127.0.0.1 --port 7860
 # 本机浏览器打开 http://127.0.0.1:7860/mobile
 ```
 
-要在另一台设备（真机）上试：`serve` 默认监听 `0.0.0.0`，用局域网地址访问即可；
+要在另一台设备（真机）上试：`serve` 默认监听 `127.0.0.1`，局域网访问需显式传
+`--host 0.0.0.0`（复核：`src/zhishuxing/cli.py` 的 serve 参数默认值）；
 但 iOS/Android 的系统「添加到主屏」对非 HTTPS 地址会限制 ServiceWorker，
 真机验证以 Chrome + `http://<本机IP>:7860/mobile` 为准。
 
@@ -85,15 +86,15 @@ python -m pytest tests/test_api.py -k mobile -o addopts="" -q
 ## 别动
 
 - `map.png`（2026-10-07 前为中文名 `地图.png`，改名时三处引用同步）：`mobile_app.html`
-  第 815 行的 `<img>`、第 1732 行的 `navImage.src` 赋值，加上 `sw.js` 第 5 行的预缓存项，
+  第 943 行的 `<img>`、第 1868 行的 `navImage.src` 赋值，加上 `sw.js` 第 5 行的预缓存项，
   **三处**都写死了它。再改这个文件名要同时改三处并升 `CACHE_NAME`，
   漏一处的表现是破图或 SW 缓存 miss。复核：`grep -n "map.png" web/mobile/mobile_app.html web/mobile/sw.js`。
 - `sw.js` 第 1 行的 `CACHE_NAME`（当前 `zhishuxing-mobile-v15`）：增删静态资源不升这个版本号，
   已经装到手机上的 PWA 会一直命中旧缓存，表现是"改了没生效"。复核：`sed -n '1p' web/mobile/sw.js`。
-- `AR.gif`：本机文件、不入库，却被第 1732 行当正常资源引用，靠 `onerror` 分支（1723–1731 行）
+- `AR.gif`：本机文件、不入库，却被第 1868 行当正常资源引用，靠 `onerror` 分支（1859–1868 行）
   出占位说明。删本机那个文件没影响，删 `onerror` 那段就是新克隆破图。复核：
-  `sed -n '1720,1735p' web/mobile/mobile_app.html`。
-- `tests/test_api.py` 第 260 行的 `assert "VR.png" not in sw_text`：`VR.png`、`图标.png`
+  `sed -n '1855,1870p' web/mobile/mobile_app.html`。
+- `tests/test_api.py` 第 297 行的 `assert "VR.png" not in sw_text`：`VR.png`、`图标.png`
   这两张本机图唯一的"引用点"就是这条**反向**断言，防止它们被重新塞进预缓存清单。
   别把它当冗余断言删掉。
 - 5 个图标 PNG 与 `logo-mark.svg`、`favicon.svg`：前者是脚本产物（别手改，改设计要回脚本），

@@ -11,10 +11,10 @@
 | 操作系统 | Windows / Linux / macOS 均可（本手册的输出在 Windows + Python 3.12.0 上采集） | `python --version` |
 | Python | 3.10 以上；CI 只跑 3.11 与 3.12 | `python --version` |
 | 必需依赖 | `numpy`、`matplotlib`、`flask`、`waitress`、`requests` 这 5 个 | `python -c "import importlib.metadata as m;print(m.requires('zhishuxing'))"` 的前 5 项 |
-| 可选依赖 | `torch`（加载训练权重、跑 RL 测试）、`openai`（真实 LLM 适配器）、`tensorboard`（训练日志）、`pytest`（测试） | 见第 2 节的 extras |
+| 可选依赖 | `torch`（加载训练权重、跑 RL 测试）、`openai`（真实 LLM 适配器）、`tensorboard`（训练日志）、`pywebview`（桌面版窗口壳）、`pytest`（测试） | 见第 2 节的 extras |
 | 训练专用 | `mlagents_envs`，PyPI 上没有 1.x 版本，只能从源码装 | 缺失只影响 `zhishuxing train`，见第 6 节 |
 | 网络 | 不配密钥、不训练时**完全不需要**：全链路都有离线降级 | `zhishuxing doctor` 看当前降级项 |
-| 密钥 | 3 项必需（高德两把 Key + JS 安全密钥）+ 4 项可选，见第 3 节 | `zhishuxing doctor` |
+| 密钥 | 3 项必需（高德两把 Key + JS 安全密钥）+ 5 项可选，见第 5 节 | `zhishuxing doctor` |
 | 浏览器 | 任意现代浏览器；控制台与移动端 PWA 都用同源 fetch | — |
 
 Windows 上如果命令输出是乱码，先执行 `set PYTHONIOENCODING=utf-8`（PowerShell 用
@@ -31,7 +31,7 @@ pip install -e .
 预期输出的末行（重装时会先出现 `Uninstalling zhishuxing-<旧版本>`）：
 
 ```
-Successfully installed zhishuxing-2.5.0
+Successfully installed zhishuxing-2.12.0
 ```
 
 `-e` 是 editable（源码改了立刻生效，不用重装）。控制台脚本入口注册为 `zhishuxing`，
@@ -40,9 +40,10 @@ Successfully installed zhishuxing-2.5.0
 按用途追加可选组：
 
 ```bash
-pip install -e .[dev]     # pytest
-pip install -e .[llm]     # openai，真实 LLM 适配器要用
-pip install -e .[train]   # torch + tensorboard，训练链路
+pip install -e .[dev]      # pytest + Pillow（跑测试；Pillow 另供品牌图标渲染脚本用）
+pip install -e .[llm]      # openai，真实 LLM 适配器要用
+pip install -e .[train]    # torch + tensorboard，训练链路
+pip install -e .[desktop]  # pywebview，桌面版窗口壳（python packaging/build_exe.py 桌面模式用）
 ```
 
 确认装对了：
@@ -74,7 +75,7 @@ zhishuxing doctor
              申请    : https://lbs.amap.com/ → 控制台 → 应用管理 → 添加 Key，服务平台选「Web服务」。
              填写    : C:\...\zhishuxing\.env 中的 AMAP_REST_KEY=（或控制台「设置」视图保存）
              当前降级: 真实路线规划不可用：引擎自动改用内置枢纽引擎，市际 OD 给出话术提示而不是报错。
-  ...（其余 6 项同结构：已配置 / 未配置、用途、申请入口、填哪儿、当前降级成什么）
+  ...（其余 7 项同结构：已配置 / 未配置、用途、申请入口、填哪儿、当前降级成什么）
 
   在线能力 : 真实路线规划 降级为内置枢纽引擎 / 高德底图 未配置 JS Key，回退 Canvas 折线 / 真实 LLM 降级为 Mock 确定性模板
   离线演示 : 始终可用（Mock 对话 + Canvas 折线 + 内置枢纽引擎），与是否填写密钥无关
@@ -82,7 +83,7 @@ zhishuxing doctor
 ```
 
 **退出码 1 是正常状态**，它只表示在线能力还没配齐，不表示装坏了。
-三项都填好后同一命令退出码变 0；`zhishuxing doctor --strict` 会把 4 项可选项留空也算进非零退出。
+三项都填好后同一命令退出码变 0；`zhishuxing doctor --strict` 会把 5 项可选项留空也算进非零退出。
 已配置项的值只显示掩码（前 2 字符 + 长度），手册里不复现。
 
 ### 3.2 跑一次 API 冒烟
@@ -126,7 +127,7 @@ RL 智能体、分析报告、设置(顶栏按钮可把侧栏收起为图标栏,
 移动端 PWA 在 `http://127.0.0.1:7860/mobile`（同源托管，见第 7 节）。
 
 **没有 `--host` 时默认监听 `127.0.0.1`(2.2.0 起;此前为 `0.0.0.0`)**（`cli.py` 的 serve 参数默认值），
-即使开发模式打印的是 `127.0.0.1`。只想本机用请显式带上 `--host 127.0.0.1`。
+开发模式打印的就是实际监听地址；要局域网/公网访问才显式传 `--host 0.0.0.0`。
 
 控制台的全部 HTTP 路由（逐条对 `src/zhishuxing/webapp/app.py`）：
 
@@ -134,8 +135,8 @@ RL 智能体、分析报告、设置(顶栏按钮可把侧栏收起为图标栏,
 |---|---|
 | `GET /` | 控制台页面，Jinja 注入前端配置 |
 | `GET /health` | 健康检查与已加载导航图 |
-| `GET /outputs/<file>` | 取报告图、CSV、GIF |
-| `GET /mobile`、`GET /mobile/<file>` | 同源提供 PWA 页面与资源（保证 SW scope 覆盖） |
+| `GET /outputs/<path:filename>` | 取报告图、CSV、GIF |
+| `GET /mobile`、`GET /mobile/<path:filename>` | 同源提供 PWA 页面与资源（保证 SW scope 覆盖） |
 | `POST /api/navigation/load` | 按路径加载导航图 |
 | `POST /api/navigation/plan` | A\* 规划，支持必经地标 |
 | `GET /api/navigation/grid` | 完整网格：禁行格、地标、设施语义层与中文标签 |
@@ -183,7 +184,7 @@ python -c "import requests;print(requests.post('http://127.0.0.1:7860/api/chat',
 卫生间A:已纳入路线
 提示:请跟随站内引导标识与电子屏指引前往目标检票口。
 参考站内经验:《卫生间分布指南》、《老人出行建议》、《高铁到地铁快速换乘》。
-(当前为本地模板模式;配置 SILICONFLOW_API_KEY 后可获得更自然的对话回答。)
+(当前为本地模板模式:未配置密钥,或真实模型本轮调用失败 —— 原因见对话引擎面板/响应 real_adapter_error。)
 ```
 
 这一条走完了助手的全部五步：口语 → 需求档案 → 地标解析与偏好加权 A* → BM25 经验检索 → 回答合成。
@@ -239,7 +240,7 @@ zhishuxing analyze --report reward   # 只跑一类
 cp .env.example .env
 ```
 
-`.env.example` 里 7 个变量各自的作用与不填的后果（值一律留空，本手册不写任何密钥）：
+`.env.example` 里 9 个变量各自的作用与不填的后果（值一律留空，本手册不写任何密钥）：
 
 | 变量 | 作用 | 不填会怎样 |
 |---|---|---|
@@ -250,6 +251,8 @@ cp .env.example .env
 | `SILICONFLOW_BASE_URL` | OpenAI 兼容端点地址，可指向自建 vLLM / Ollama | 用内置默认端点（SiliconFlow 官方 `/v1`） |
 | `SILICONFLOW_MODEL` | 默认模型 ID | 用内置默认模型名；控制台对话面板里手填的模型 ID 优先级更高 |
 | `AMAP_TIMEOUT` | 后端调高德的超时秒数 | 用默认 10 秒 |
+| `SILICONFLOW_TIMEOUT` | 后端调 OpenAI 兼容端点的单次请求超时秒数（端点偏慢或偶发挂起时调小） | 用默认 60 秒 |
+| `ADMIN_PASSWORD` | 管理端登录口令：设置后管理动作端点（换导航图/微调/RL 权重/跑报告/改配置）需要登录（入口 `/admin/login`） | 管理端鉴权关闭（历史行为，管理端点对所在网络开放）；开发与本机演示可留空，生产部署必设 |
 
 三件事要知道：
 
@@ -370,7 +373,8 @@ zhishuxing kb-ingest --src data/transfer_kb/shenzhen_north --hub shenzhen_north 
 服务起来之后访问 `http://127.0.0.1:7860/mobile`。它与控制台同源，所以不用管 CORS，
 ServiceWorker 的 scope 也正好覆盖页面。
 
-- 只调两个接口：`POST /api/chat`、`GET /api/settings`。
+- 调 6 个接口：`POST /api/chat`（+`POST /api/chat/reset` 新会话）、`GET /api/settings`、
+  `GET /api/navigation/grid`、`POST /api/navigation/plan`、`GET /api/scenarios`、`POST /api/dashboard/run`。
 - 后端不可用时回退本地演示数据，状态栏写「演示数据」并提示「后端不可用，已回退演示数据」。
 - 「AR 实景导航」的素材 `AR.gif`（约 10 MB）不随仓库分发，缺失时显示占位说明而不是破图。
 - 桌面版 Chrome/Edge 地址栏右侧会出现安装图标；手机上用「添加到主屏」。浏览器允许时

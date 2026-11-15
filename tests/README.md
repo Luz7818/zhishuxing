@@ -1,31 +1,36 @@
 # tests/ —— pytest 套件
 
-> 用途：说明 201 个用例分别钉住哪条链路、哪些用例需要 torch、以及加用例时的隔离要求。
+> 用途：说明 267 个用例分别钉住哪条链路、哪些用例需要 torch、以及加用例时的隔离要求。
 > 复核口径：`python -m pytest -o addopts="" --collect-only -q` 计数，`python -m pytest` 跑。
 
 ## 文件清单
 
-`tests/` 下 15 个 `.py`：1 个 `conftest.py` + 14 个 `test_*.py`，合计 201 个用例（复核：
-`python -m pytest -o addopts="" --collect-only -q` 末行 `201 tests collected`；
-`python -m pytest` 末行 `201 passed`，耗时随负载浮动，见仓库根 `AGENTS.md`「当前状态」）。逐文件计数用
+`tests/` 下 20 个 `.py`：1 个 `conftest.py` + 19 个 `test_*.py`，合计 267 个用例（复核：
+`python -m pytest -o addopts="" --collect-only -q` 末行 `267 tests collected`；
+`python -m pytest` 末行 `267 passed`，耗时随负载浮动，见仓库根 `AGENTS.md`「当前状态」）。逐文件计数用
 `python -m pytest -o addopts="" --collect-only -q`，把输出的 `文件::用例` 按文件归类即可。
 
 | 文件 | 用例数 | 钉住什么 |
 |---|---|---|
-| `test_settings.py` | 98 | 配置注册表、掩码、写入校验、`.env` 合并与原子写、热重载、loopback 判定、`doctor` 退出码，以及"无密钥离线可演示"这条承诺 |
-| `test_api.py` | 21 | 全部 HTTP 端点：导航、RL、LLM、面板、报告、`/api/plan` 两个引擎、`/api/chat` 的偏好理解与无 Key 降级、`/mobile` 页面 |
+| `test_settings.py` | 100 | 配置注册表、掩码、写入校验、`.env` 合并与原子写、热重载、loopback 判定、`doctor` 退出码，以及"无密钥离线可演示"这条承诺 |
+| `test_api.py` | 33 | 全部 HTTP 端点：导航、RL、LLM、面板、报告、`/api/plan` 两个引擎、`/api/chat` 的偏好理解与无 Key 降级、`/mobile` 页面、请求预算 400 通道 |
+| `test_session_store.py` | 15 | 会话持久化：SQLite 存取、重启恢复、过期清理、持久化失败不阻断对话、WAL/busy_timeout/索引上线三件套与旧库原位升级 |
+| `test_licensing.py` | 14 | 离线授权：HMAC 校验、状态机（missing/valid/expiring/grace/expired/invalid）、过期超宽限 `serve` 拒启（退出码 3）、CLI 激活 |
+| `test_auth.py` | 13 | 管理端鉴权：`ADMIN_PASSWORD` 未设默认全开、登录签发令牌（Cookie 与 Bearer 同一枚）、5 次失败锁、乘客端点不拦 |
 | `test_profile.py` | 12 | 需求档案：规则解析、LLM JSON 解析、多轮合并、`to_cost_spec()` 翻译 |
-| `test_amap.py` | 9 | OD 正则提取、新旧两代高德响应结构的折线与详情解析、`resolve_strategy()`、`.env` 解析器 |
+| `test_amap.py` | 11 | OD 正则提取、新旧两代高德响应结构的折线与详情解析、`resolve_strategy()`、`.env` 解析器 |
 | `test_navigation_prefs.py` | 8 | 偏好加权 A*、设施硬约束与降级、软必经点取舍、旧格式导航图兼容 |
-| `test_session_store.py` | 8 | 会话持久化：SQLite 存取、重启恢复、过期清理、持久化失败不阻断对话 |
-| `test_navigation.py` | 7 | A* 基础正确性：可达、绕障、必经地标拼接、非法坐标报错 |
+| `test_navigation.py` | 8 | A* 基础正确性：可达、绕障、必经地标拼接、非法坐标报错 |
 | `test_synthetic.py` | 7 | 四类合成数据的形状、取值范围与同种子可复现 |
+| `test_frontend_regression.py` | 7 | 前端结构回归（静态断言，不跑浏览器）：对话追加前先测高度（两端）、aria-live 通告、画廊键盘模板、Canvas role=img、reduced-motion 回退 |
 | `test_actions.py` | 7 | 动作协议：动作注册表白名单、"打开/切换板块"规则短路、LLM 动作信封解析 |
-| `test_kb.py` | 6 | 入库幂等、BM25 相关性排序、`hub` 过滤 |
+| `test_verify.py` | 6 | `zhishuxing verify` 部署验收：本地体检通过/授权过期即失败、远端探测客户端、密钥泄漏与鉴权门禁断言 |
 | `test_rl_runtime.py` | 6 | 权重扫描与命名解析、加载后 `act()` 输出维度、无权重时的启发式回退（**需要 torch**） |
+| `test_kb.py` | 6 | 入库幂等、BM25 相关性排序、`hub` 过滤 |
 | `test_simulation.py` | 5 | 引导仿真：动作语义、到达统计、拥堵峰值、分组明细 |
 | `test_real_data.py` | 4 | `data/real/` 真实数据通路：约定目录发现、来源标注、缺失回退合成 |
 | `test_cli.py` | 3 | `analyze`、`simulate`、`demo` 三个子命令的真实退出码与产物 |
+| `test_packaging.py` | 2 | 打包资产：`packaging/build_exe.py` 存在且目录自包含（不真跑 PyInstaller） |
 | `conftest.py` | 不产出用例 | 三个 fixture：`navigation`（session 级，读 `configs/hub_default.json`）、`service`（session 级）、`client`（每用例新建 app）。详见下面「依赖边界」 |
 
 ## 依赖边界
@@ -71,7 +76,7 @@ python -m pyflakes src/ scripts/ tests/
 ```
 
 `pyproject.toml` 的 `addopts = "-q"` 会让 `python -m pytest -q` 变成 `-qq`，
-末行统计会被吞掉；要看到 `201 passed` 就只写 `python -m pytest`。
+末行统计会被吞掉；要看到 `267 passed` 就只写 `python -m pytest`。
 
 ## 别动
 

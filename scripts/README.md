@@ -1,8 +1,8 @@
 # scripts/ —— 仓库级工具脚本
 
-> 用途：说明这个目录唯一脚本做什么、产物落在哪、为什么它不在 CI 里跑。
+> 用途：说明这个目录的两个脚本各做什么、产物落在哪、为什么它们不在 CI 里跑。
 
-本目录只放**不参与运行时**的开发者工具。所有能被 `zhishuxing` 子命令做到的事都在这里，
+本目录只放**不参与运行时**的开发者工具。凡是 `zhishuxing` 子命令能做的事都**不**在这里，
 不要往这个目录加功能脚本。Windows 交付物的构建与组装（`build_exe.py`、`package_zip.py`）
 2026-10-07 起归位 [packaging/](../packaging/README.md)——它们与打包入口、图标、版本戳是
 同一条链路，放一起才不用跨目录对账。
@@ -36,11 +36,10 @@ python scripts/render_brand_assets.py
 
 ## 两个已知的坑
 
-1. **它需要 Pillow，而 Pillow 没有写进任何依赖清单。** 脚本 `from PIL import Image`，
-   `pyproject.toml` 的依赖里没有 `pillow`(它在 dev 组)（复核：
+1. **它需要 Pillow，声明在 `[dev]` 依赖组里**（2.2.0 起补上，此前是未声明依赖；复核：
+   `pyproject.toml` 的 `dev = [...]`，或
    `python -c "import importlib.metadata as m; print([r for r in m.requires('zhishuxing') or []])"`）。
-   本机装了 Pillow 所以跑得通，干净环境里要先 `pip install pillow`。这是待补的声明缺口，
-   不要因为它"在谁机器上都能跑"就当它不存在。
+   只装了 `pip install -e .` 的干净环境里要先 `pip install -e .[dev]` 或单独 `pip install pillow`。
 2. **它会覆盖入库文件**，且没有 `--dry-run`。跑之前先 `git status` 确认工作区干净，
    跑完用 `git diff --stat` 看改动是否符合预期。
 
@@ -81,4 +80,4 @@ python -m pytest
   不要"顺手对齐"成清单里的 192。复核：`sed -n '168,174p' scripts/render_brand_assets.py`。
 - 脚本顶部的 `SS = 4`（4 倍超采样）与 `LANCZOS` 缩放是一对：只降 `SS` 会让小尺寸图标的边缘起锯齿。
 - `.github/workflows/ci.yml` 里 `python -m pyflakes src/ scripts/ tests/` 的 `scripts/` 一项：
-  本目录只有一个文件，看着可以从门禁参数里删掉，删了它就没有任何东西再检查这个脚本能否 import。
+  本目录只有两个脚本，看着可以从门禁参数里删掉，删了它就没有任何东西再检查这两个脚本能否 import。

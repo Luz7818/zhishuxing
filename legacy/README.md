@@ -63,12 +63,14 @@ f-string；复核：`python -m pyflakes legacy/ui/jiaohu_sj.py`），
 
 ## 关于密钥的一件事
 
-本机副本 `ui/config_direct.py`（已随 2026-10-05 清理删除）最后核对时已无密钥字面量。
-但它的**前身** `UI/config_direct.py` 在首次提交 `93656291` 里含 3 处密钥形状的字面量，
-而 git 历史没有被重写（复核：
-`git show 93656291:UI/config_direct.py | grep -cE '"[0-9a-f]{32}"|sk-[A-Za-z0-9]{20,}'`）。
-`.gitignore` 只能阻止后续提交，不能抹掉历史。已泄漏的密钥要在平台侧作废重发，
-清理历史是另一件事（`git filter-repo` + 强推，属破坏性操作）。
+本目录的前身 `UI/config_direct.py` 在**重写前的**首次提交里含 3 处密钥形状的字面量。
+该泄漏已在 2.2.0 处理完毕（2026-09-29）：git 全历史重写收口——剥离 `UI/`、`picture/`、
+`ml-agents-release_18_branch/`、`node_modules/` 等历史路径并替换全部密钥字面量，
+`.git` 体积 214 MB → 约 18 MB，全历史字节级检索密钥字面量 0 命中；泄漏密钥本身已
+在平台侧作废重发。当时含密钥的提交 SHA 已随重写不复存在（复核：
+`git show 93656291` 报 `unknown revision`；全历史检索
+`git log -p --all | grep -cE '"[0-9a-f]{32}"|sk-[A-Za-z0-9]{20,}'` 输出 `0`）。
+收口记录见 [docs/GIT.md](../docs/GIT.md) 与 `HISTORY.md` 的 v2.2.0 条目；不要为清密钥再次重写历史。
 
 ## 别动
 

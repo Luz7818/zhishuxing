@@ -25,11 +25,13 @@ zhishuxing doctor
 zhishuxing smoke
 ```
 
-`doctor` 逐条报告哪些在线能力已配、当前降级成什么（密钥只回掩码）。全新 clone 的末三行：
+`doctor` 逐条报告哪些在线能力已配、当前降级成什么（密钥只回掩码）。全新 clone 的末五行：
 
 ```
   在线能力 : 真实路线规划 降级为内置枢纽引擎 / 高德底图 未配置 JS Key，回退 Canvas 折线 / 真实 LLM 降级为 Mock 确定性模板
   离线演示 : 始终可用（Mock 对话 + Canvas 折线 + 内置枢纽引擎），与是否填写密钥无关
+  授权     : 试用模式(未放置授权文件,全功能可用;生产部署请向厂商索取授权文件)
+             授权文件位置: <工作区>\license.lic（向厂商索取后放至此处,或 zhishuxing license --file <文件> 激活）
   结论     : 必需项缺失 3 项 → AMAP_REST_KEY, AMAP_JS_KEY, AMAP_SECURITY_CODE（离线演示不受影响，仅对应在线能力受限）
 ```
 
@@ -70,7 +72,7 @@ Windows 下也可直接双击根目录 [launcher.bat](launcher.bat)：未运行�
 | `animate` | 生成枢纽换乘环境的行人动图（GIF） |
 | `serve` | 起 Web 控制台与 PWA（`--production` 用 waitress 托管；监听非本机时默认关闭密钥写入） |
 | `smoke` | 不占端口的 API 冒烟检查，改完后端最先跑它 |
-| `doctor` | 配置体检：7 项托管配置的状态、当前降级行为；退出码 0 就绪 / 1 有缺失 |
+| `doctor` | 配置体检：8 项托管配置的状态、当前降级行为；退出码 0 就绪 / 1 有缺失 |
 | `kb-ingest` | 把 txt/md/html 换乘经验清洗入库为 JSONL 语料，`--query` 可当场自检检索 |
 | `license` | 查看授权状态；`--file` 激活授权文件到 workspace（无授权 = 试用模式，全功能可用） |
 | `verify` | 部署验收：本地体检（默认）或 `--url` 探测运行实例；出验收报告，退出码 0 通过 / 1 未通过 |
@@ -112,7 +114,7 @@ Windows 下也可直接双击根目录 [launcher.bat](launcher.bat)：未运行�
 | `data/` | 知识库语料与入库参考产物；`outputs` `model` `runs` 是运行时目录 |
 | `web/` | 移动端 PWA 静态文件 |
 | `unity/` | Unity 侧智能体脚本与接入说明（不是可构建工程） |
-| `tests/` | pytest 套件，按链路分 17 个文件 |
+| `tests/` | pytest 套件，按链路分 19 个测试文件（另有 conftest.py） |
 | `scripts/` | 品牌图标渲染与厂商侧授权签发（PWA 图标 / favicon / license 签发工具） |
 | `packaging/` | 交付物打包一条链：Windows exe（桌面版 onedir / 兼容 onefile）+ 便携 zip + 私有化 Docker 交付包 + 构建入口与生成资产 |
 | `legacy/` | 历史归档：迁移前的 Streamlit 原型（`ui/`）与行人仿真向量化基准（`code_optimization/`） |
@@ -143,7 +145,8 @@ CSV)。适合课程/竞赛演示、毕业设计与算法迭代实验;面向真�
 ## 环境要求
 
 Python ≥ 3.10（CI 跑 3.11 与 3.12）。必需依赖 5 个：`numpy`、`matplotlib`、`flask`、`waitress`、
-`requests`。可选：`.[train]` → torch + tensorboard，`.[llm]` → openai，`.[dev]` → pytest。密钥走
+`requests`。可选：`.[train]` → torch + tensorboard，`.[llm]` → openai，`.[desktop]` → pywebview
+（桌面版窗口壳），`.[dev]` → pytest。密钥走
 环境变量或根目录 `.env`（零第三方 dotenv 依赖，自己解析），配置项与作用见 [.env.example](.env.example)。
 
 ## 许可

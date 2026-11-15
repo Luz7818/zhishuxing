@@ -5,22 +5,24 @@
 
 包以 src-layout 打包（`pip install -e .`），入口 `zhishuxing = zhishuxing.cli:main`（复核：
 `pyproject.toml` 的 `[project.scripts]`）。`zhishuxing/__init__.py` 里的 `__version__` 与
-`pyproject.toml` 的 `version` 各自写了一份，当前都是 `2.4.0`（复核：
+`pyproject.toml` 的 `version` 各自写了一份，当前都是 `2.12.0`（复核：
 `python -c "import zhishuxing;print(zhishuxing.__version__)"`）。
 
 ## 文件清单
 
 `src/` 根下只有 `README.md`、包目录 `zhishuxing/`，以及生成物 `zhishuxing.egg-info/`。
-下表是包顶层那 4 个 `.py`。包内共 35 个 `.py` 且全部入库（复核：
+下表是包顶层那 6 个 `.py`。包内共 38 个 `.py` 且全部入库（复核：
 `find src/zhishuxing -name "*.py" -not -path "*__pycache__*" | wc -l` 与
-`git ls-files "src/**/*.py" | wc -l`，两条都输出 `35`）。
+`git ls-files "src/**/*.py" | wc -l`，两条都输出 `38`）。
 
 | 文件 | 干什么 | 被谁调用 |
 |---|---|---|
 | `__init__.py` | 只定义 `__version__`（桶导出已删：全仓符号一律从具体子模块导入） | `AGENTS.md` 的版本复核命令 |
 | `config.py` | 推导 workspace 根与全部产物路径；解析 `.env`；暴露 `amap_config()` / `siliconflow_config()` | 几乎每个模块（`import .. as cfg`） |
-| `settings.py` | 7 项托管配置的注册表、掩码回读、写入校验、`.env` 原子写与热重载、loopback 判定 | `webapp/app.py` 的 `/api/settings`、`cli.py` 的 `doctor` |
-| `cli.py` | 9 个子命令的 argparse 定义与派发，每个 `cmd_*` 内部才 import 重依赖 | 控制台脚本 `zhishuxing`；`tests/test_cli.py` |
+| `settings.py` | 8 项托管配置的注册表、掩码回读、写入校验、`.env` 原子写与热重载、loopback 判定 | `webapp/app.py` 的 `/api/settings`、`cli.py` 的 `doctor` |
+| `cli.py` | 11 个子命令的 argparse 定义与派发，每个 `cmd_*` 内部才 import 重依赖 | 控制台脚本 `zhishuxing`；`tests/test_cli.py` |
+| `licensing.py` | 离线授权：HMAC 签名 license 的校验、状态机（missing/valid/expiring/grace/expired/invalid）、`ensure_serve_allowed()` 拒启 | `cli.py` 的 `license`/`serve`、`settings.py` 状态展示、`webapp` |
+| `verify.py` | 部署验收：本地体检或 `--url` 探测运行实例，出 markdown 验收报告 | `cli.py` 的 `verify` |
 
 ## 子目录
 
@@ -30,13 +32,13 @@
 
 | 子目录 | 负责 |
 |---|---|
-| `zhishuxing/` | 整个 Python 包：4 个顶层模块 + 下面 6 个子包，入口是 `cli.py` |
+| `zhishuxing/` | 整个 Python 包：6 个顶层模块 + 下面 6 个子包，入口是 `cli.py` |
 | `zhishuxing/core/` | 7 个 `.py`：A* 导航、场景解析、客流撒点、行人引导仿真、面板编排、GIF 动图。不依赖 torch，不依赖网络 |
 | `zhishuxing/rl/` | 7 个 `.py`：MADDPG/MATD3 算法、网络与回放池、Unity 环境封装、训练循环、推理运行时 |
 | `zhishuxing/llm/` | 7 个 `.py`：需求档案、BM25 经验检索、回答编排、适配器（Mock 与 SiliconFlow）、动作协议、会话持久化 |
 | `zhishuxing/analysis/` | 5 个 `.py`：7 类报告、合成数据、绘图与字体、CSV IO。全仓唯一一份实现 |
 | `zhishuxing/planning/` | 2 个 `.py`：`amap.py` 真实路线规划（OD 提取 → 地理编码 → 公交换乘） |
-| `zhishuxing/webapp/` | 3 个 `.py` + `templates/index.html` + `static/`：应用工厂、服务层、控制台前端 |
+| `zhishuxing/webapp/` | 4 个 `.py` + `templates/index.html` + `static/`：应用工厂、服务层、管理端鉴权、控制台前端 |
 
 复核每条计数：`find src/zhishuxing/<子包> -name "*.py" -not -path "*__pycache__*" | wc -l`
 （数字含各包的 `__init__.py`）。
@@ -69,7 +71,7 @@
 
 | 文件 | 干什么 | 被谁调用 |
 |---|---|---|
-| `assistant.py` | `TransferAssistant.handle()` 五步编排：解析需求 → 合并会话档案 → OD 分流（命中地标走枢纽规划，否则走高德）→ BM25 检索 top-3 → 合成回答；会话态在内存，重启即失 | `service.py` 的 `/api/chat` |
+| `assistant.py` | `TransferAssistant.handle()` 五步编排：解析需求 → 合并会话档案 → OD 分流（命中地标走枢纽规划，否则走高德）→ BM25 检索 top-3 → 合成回答；会话态由 `SessionStore` 持久化（内存第一层 + SQLite 写穿） | `service.py` 的 `/api/chat` |
 | `profile.py` | `PassengerProfile`：4 维优先级 + 硬约束 + 软偏好 + 5 类画像（画像按 `PERSONA_IMPLICATIONS` 派生隐含偏好）；规则关键词优先、真实 LLM JSON 兜底；`to_cost_spec()` 翻译成 A* 参数 | `assistant.py`、`service.py plan_route`、`tests/test_profile.py` |
 | `kb.py` | 纯 Python BM25（中文 2-gram + ASCII 词，标题重复一次加权）；`ingest_directory()` 把 txt/md/html 清洗切段写入 JSONL，按 id 覆盖所以可重复跑 | `assistant.py`、`cli.py kb-ingest` |
 | `adapters.py` | `MockLLMAdapter`（确定性模板，`mock=True`）与 `SiliconFlowLLMAdapter`（OpenAI 兼容，缺 Key 或未装 `openai` 时抛 `RuntimeError` 由调用方降级） | `system.py`、`service.py`、`assistant.py` |
@@ -92,6 +94,7 @@
 |---|---|---|
 | `app.py` | `create_app()` 应用工厂与全部路由；文件末尾 `app = create_app()` 供 `flask run` 直接发现 | `cli.py serve`/`smoke`、`tests/conftest.py` |
 | `service.py` | `ZhiShuXingWebService`：把 core / rl.runtime / planning / llm 编排成 API 语义，产物 URL 一律 `/outputs/<file>` | `app.py` |
+| `auth.py` | 管理端鉴权：`ADMIN_PASSWORD` 的 PBKDF2 校验（不落盘）、HMAC 签名会话令牌（Cookie 与 Bearer 同一枚，12h）、登录失败 5 次锁 10 分钟（进程内） | `app.py` 的 `admin_gate` 与 `/api/admin/*` |
 | `templates/index.html` | 控制台骨架，Jinja 注入 `window.ZSX_CONFIG`（JS Key、安全密钥、`settingsWritable`） | `app.py` 的 `home()` |
 | `static/app.js` | 7 个视图的交互与 Canvas 绘制；高德脚本加载失败或未配 Key 时回退 Canvas 折线 | 浏览器 |
 | `static/style.css`、`static/assets/` | 样式与品牌矢量/图标 | 同上 |

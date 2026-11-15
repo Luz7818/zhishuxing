@@ -27,7 +27,7 @@
 2. **配置 `.env`**：`cp .env.example .env` 后按注释填写——
    - 必填 3 项：`AMAP_REST_KEY`、`AMAP_JS_KEY`、`AMAP_SECURITY_CODE`（不填则对应在线能力降级，
      离线演示不受影响，与控制台/`/mobile` 的降级标注一致）；
-   - 可选 4 项：LLM 三项（不配走 Mock 确定性模板）与 `AMAP_TIMEOUT`；
+   - 可选 5 项：LLM 三项（不配走 Mock 确定性模板）与 `AMAP_TIMEOUT`、`SILICONFLOW_TIMEOUT`；
    - **强烈建议设置 `ADMIN_PASSWORD`**（管理端登录口令，见下文安全模型）。
 3. **（可选）挂载授权**：未放置 `license.lic` 时为试用模式（全功能可用，界面标注"试用版"）。
    拿到授权文件后放到 compose 同目录，取消 `docker-compose.yml` 中挂载行的注释；

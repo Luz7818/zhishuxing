@@ -16,13 +16,15 @@ session_id 主键恢复单条会话;超过 30 天未活跃的会话在服务启�
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..core.navigation import NavigationMap, TAG_LABELS, landmark_label, resolve_hub_landmark
-from ..planning.amap import extract_od_locally
+from ..core.hubs import DEFAULT_HUB_ID
+from ..core.navigation import NavigationMap, TAG_LABELS, resolve_hub_landmark
+from ..planning.amap import extract_od_locally, sanitize_error_text
 from .kb import TransferKB
 from .actions import action_envelope_instructions, match_tab_intent, parse_action_envelope
 from .profile import PassengerProfile, profile_from_api_prefs
@@ -31,6 +33,18 @@ HISTORY_LIMIT = 12  # 会话保留的最近消息条数(一问一答各算一条
 # 内存会话容量上限(LRU):命中即常驻的 _sessions 不能随新 session_id 无界增长直到重启;
 # 超限按最近活跃淘汰,被淘汰会话已写穿 SQLite,再次到访按主键恢复,行为不变
 SESSION_CAPACITY = 512
+# 单会话锁分段数:同一 session_id 始终命中同一把锁,会话读写串行;会话锁数量有界
+_SESSION_LOCK_STRIPES = 64
+# 高德链路降级固定文案:绝不拼接上游异常原文(原文可能带 URL query / 密钥参数)
+AMAP_FALLBACK_ERROR = "实时路线获取失败（未配置高德密钥或网络暂不可用），请稍后重试或按站内指引前行。"
+# 枢纽内链路降级固定文案:导航图缺失/损坏或约束下无可行路径时使用(绝不回退到其他枢纽的图)
+HUB_FALLBACK_ERROR = "枢纽内路线暂时无法规划（导航图不可用或当前约束下无可达路径），请稍后重试或按站内指引前行。"
+_FALLBACK_ERRORS = (AMAP_FALLBACK_ERROR, HUB_FALLBACK_ERROR)
+
+
+def _safe_fallback_error(error: Any) -> str:
+    """只允许白名单里的固定降级文案进入 route_error/reply,杜绝异常原文透传。"""
+    return error if error in _FALLBACK_ERRORS else AMAP_FALLBACK_ERROR
 
 SYNTHESIS_SYSTEM_PROMPT = (
     "你是大型综合交通枢纽的智慧换乘引导助手「智枢星」,真正懂乘客。"
@@ -53,6 +67,10 @@ class TransferAssistant:
         self._sessions: Dict[str, Dict[str, Any]] = {}
         # LRU 记账:session_id -> 最近活跃时刻(monotonic),容量淘汰只看它,不污染会话本体
         self._touched: Dict[str, float] = {}
+        # 会话表锁 + 单会话读写锁分段(waitress 多线程下保护 map/LRU 与同会话合并/落库)
+        self._lock = threading.RLock()
+        self._session_locks = [threading.RLock() for _ in range(_SESSION_LOCK_STRIPES)]
+        self._closed = False
         # 会话持久化:内存仍是第一读写层;SQLite 写穿,重启后按主键恢复(见 session_store)
         from .. import config as _cfg
         from .session_store import SessionStore
@@ -69,37 +87,117 @@ class TransferAssistant:
 
     # ------------------------------------------------------------ 对外接口
 
+    def _lock_for(self, session_key: str) -> threading.RLock:
+        return self._session_locks[hash(session_key) % len(self._session_locks)]
+
+    def close(self) -> None:
+        """关闭会话库句柄(接入 service/app 关闭钩子);幂等。"""
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        try:
+            self._store.close()
+        except Exception as exc:
+            print(f"[session] 关闭会话库失败:{type(exc).__name__}: {exc}")
+
     def reset(self, session_id: str) -> Dict[str, Any]:
         sid = session_id or ""
-        self._sessions.pop(sid, None)
-        self._touched.pop(sid, None)
-        try:
-            self._store.delete(sid)
-        except Exception as exc:
-            print(f"[session] 会话删除失败:{type(exc).__name__}: {exc}")
+        with self._lock_for(sid):
+            with self._lock:
+                self._sessions.pop(sid, None)
+                self._touched.pop(sid, None)
+            try:
+                self._store.delete(sid)
+            except Exception as exc:
+                print(f"[session] 会话删除失败:{type(exc).__name__}: {exc}")
         return {"session_id": session_id, "reset": True}
+
+    def _get_or_restore_session(self, session_key: str, can_restore: bool) -> Dict[str, Any]:
+        """调用方持有单会话锁;会话表读写由 self._lock 保护。"""
+        with self._lock:
+            session = self._sessions.get(session_key)
+            if session is not None:
+                self._touch_session(session_key)
+                return session
+        if can_restore:
+            try:
+                # 重启恢复:按主键只取这一条会话(PERF-01——不再整表 load_missing 回填)
+                restored = self._store.load(session_key)
+            except Exception as exc:
+                print(f"[session] 会话恢复失败(仅影响重启恢复):{type(exc).__name__}: {exc}")
+                restored = None
+            if isinstance(restored, dict):
+                with self._lock:
+                    session = self._sessions.get(session_key)
+                    if session is None:
+                        self._sessions[session_key] = restored
+                        session = restored
+                    self._touch_session(session_key)
+                    return session
+        with self._lock:
+            session = self._sessions.get(session_key)
+            if session is None:
+                session = {"history": [], "profile": None}
+                self._sessions[session_key] = session
+            self._touch_session(session_key)
+            return session
 
     def handle(
         self,
         message: str,
         session_id: Optional[str] = None,
         prefs: Optional[Dict[str, Any]] = None,
+        hub: Optional[str] = None,
     ) -> Dict[str, Any]:
         message = (message or "").strip()
         if not message:
             raise ValueError("缺少 message")
+        if hub is not None and not isinstance(hub, str):
+            raise ValueError("hub 应为字符串")
+        hub_id = hub.strip() if isinstance(hub, str) and hub.strip() else None
 
         session_key = session_id or uuid.uuid4().hex[:12]
-        if session_key not in self._sessions and session_id:
-            try:
-                # 重启恢复:按主键只取这一条会话(PERF-01——不再整表 load_missing 回填)
-                restored = self._store.load(session_key)
-                if isinstance(restored, dict):
-                    self._sessions[session_key] = restored
-            except Exception as exc:
-                print(f"[session] 会话恢复失败(仅影响重启恢复):{type(exc).__name__}: {exc}")
-        session = self._sessions.setdefault(session_key, {"history": [], "profile": None})
-        self._touch_session(session_key)
+        with self._lock_for(session_key):
+            return self._handle_locked(session_key, message, prefs, can_restore=bool(session_id), hub=hub_id)
+
+    def _handle_locked(
+        self,
+        session_key: str,
+        message: str,
+        prefs: Optional[Dict[str, Any]],
+        can_restore: bool,
+        hub: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        session = self._get_or_restore_session(session_key, can_restore)
+
+        # 会话级 hub 记忆:显式 hub 写入会话;后续同会话不传 hub 时沿用记忆。
+        # 记忆中的 hub 若已从注册表移除,清掉记忆并回退当前激活/默认枢纽(不把旧请求错配到新图)。
+        effective_hub: Optional[str] = None
+        if hub is not None:
+            effective_hub = hub
+            session["hub"] = hub
+        else:
+            remembered = session.get("hub")
+            if isinstance(remembered, str) and remembered.strip():
+                remembered = remembered.strip()
+                validator = getattr(self._service, "resolve_hub", None)
+                if callable(validator):
+                    try:
+                        resolved = validator(remembered)
+                    except ValueError as exc:
+                        print(
+                            f"[hub] 会话记忆枢纽已失效,清除记忆并回退默认:{remembered}"
+                            f"({type(exc).__name__})"
+                        )
+                        session.pop("hub", None)
+                        resolved = None
+                    if resolved:
+                        effective_hub = resolved
+                    elif "hub" in session:
+                        session.pop("hub", None)
+                else:
+                    effective_hub = remembered
+        display_hub = self._display_hub(effective_hub)
 
         # 动作短路:"打开/切换 XX 板块"这类明确指令不经 LLM 直接下发动作
         # (离线确定性,与「LLM 只有增强、必须可降级」口径一致)
@@ -111,6 +209,7 @@ class TransferAssistant:
                 "reply": f"已为你打开「{label}」。",
                 "profile": None,
                 "engine": None,
+                "hub": display_hub,
                 "kb_refs": [],
                 "action": {"type": "switch_tab", "tab": tab},
             }
@@ -120,46 +219,74 @@ class TransferAssistant:
         stored_profile = session.get("profile")
         if isinstance(stored_profile, PassengerProfile):
             profile = stored_profile.merge(profile)
-        elif isinstance(stored_profile, dict):
-            # 从 SQLite 恢复的档案是序列化 dict:先转回对象再合并,解析失败按无档案处理
+        elif stored_profile is not None:
+            # 从 SQLite 恢复的档案是序列化 dict:统一走 from_dict;历史损坏/旧 repr 字符串
+            # 解析失败按无档案处理并留痕,不阻断本轮对话
             try:
-                stored = PassengerProfile(
-                    priorities=stored_profile.get("priorities") or {},
-                    hard=list(stored_profile.get("hard") or []),
-                    soft=list(stored_profile.get("soft") or []),
-                    persona=list(stored_profile.get("persona") or []),
-                    raw_text=str(stored_profile.get("raw_text") or ""),
-                    source=str(stored_profile.get("source") or "rule"),
-                ).normalize()
+                stored = PassengerProfile.from_dict(stored_profile)
                 profile = stored.merge(profile)
-            except Exception as exc:  # 存量档案损坏按无档案处理,但留痕避免静默吞错
+            except (TypeError, ValueError) as exc:
                 print(f"[profile] 存量乘客档案恢复失败,按无档案处理:{type(exc).__name__}: {exc}")
         session["profile"] = profile
 
         route_payload: Dict[str, Any] = {}
         engine: Optional[str] = None
-        od = extract_od_locally(message)
-        nav_map = self._nav_map()
-        origin_point = resolve_hub_landmark(od.get("origin_text", ""), nav_map) if nav_map else None
-        goal_point = resolve_hub_landmark(od.get("destination_text", ""), nav_map) if nav_map else None
-        od_ready = od.get("origin_text") not in ("当前位置",) and od.get("destination_text") not in ("目的地",)
-
-        if origin_point and goal_point:
-            engine = "hub"
-            route_payload = self._plan_hub(nav_map, profile, origin_point, goal_point, od)
-        elif od_ready:
-            engine = "amap"
-            route_payload = self._plan_amap(message, prefs)
+        nav_map: Optional[NavigationMap] = None
+        navigation: Any = None
+        hub_unavailable = False
+        if effective_hub is not None:
+            try:
+                nav_map = self._nav_map(effective_hub)
+                navigation = self._navigation_for(effective_hub)
+                if nav_map is None or navigation is None:
+                    raise RuntimeError("导航图未加载")
+            except Exception as exc:
+                # 显式/会话指定的枢纽导航图不可用(缺失/损坏/已移除):绝不吞异常回退到
+                # 当前激活枢纽的图,否则会把别的枢纽路线冒充成本枢纽结果;固定文案降级
+                print(
+                    f"[hub] 枢纽导航图不可用:{effective_hub}:"
+                    f"{type(exc).__name__}: {sanitize_error_text(exc)}"
+                )
+                hub_unavailable = True
+                nav_map = None
+                navigation = None
         else:
-            # 起终点不完整(如"我有点赶时间"):本轮只更新需求档案,引导乘客补充 OD
-            engine = None
-            route_payload = {
-                "incomplete_od": True,
-                "origin_text": od.get("origin_text", ""),
-                "destination_text": od.get("destination_text", ""),
-            }
+            nav_map = self._nav_map(None)
+            navigation = self._navigation_for(None)
 
-        kb_refs = self._search_kb(message)
+        if hub_unavailable:
+            engine = "hub"
+            route_payload = {"error": HUB_FALLBACK_ERROR, "engine": "hub", "hub": display_hub}
+        else:
+            od = extract_od_locally(message)
+            origin_point = resolve_hub_landmark(od.get("origin_text", ""), nav_map) if nav_map else None
+            goal_point = resolve_hub_landmark(od.get("destination_text", ""), nav_map) if nav_map else None
+            od_ready = od.get("origin_text") not in ("当前位置",) and od.get("destination_text") not in ("目的地",)
+
+            if origin_point and goal_point:
+                engine = "hub"
+                route_payload = self._plan_hub(
+                    nav_map,
+                    profile,
+                    origin_point,
+                    goal_point,
+                    od,
+                    effective_hub,
+                    navigation=navigation,
+                )
+            elif od_ready:
+                engine = "amap"
+                route_payload = self._plan_amap(message, prefs)
+            else:
+                # 起终点不完整(如"我有点赶时间"):本轮只更新需求档案,引导乘客补充 OD
+                engine = None
+                route_payload = {
+                    "incomplete_od": True,
+                    "origin_text": od.get("origin_text", ""),
+                    "destination_text": od.get("destination_text", ""),
+                }
+
+        kb_refs = self._search_kb(message, effective_hub)
         reply = self._synthesize(message, profile, route_payload, kb_refs, session)
 
         session["history"].append({"role": "user", "content": message})
@@ -171,10 +298,12 @@ class TransferAssistant:
             "reply": reply,
             "profile": profile.to_payload(),
             "engine": engine,
+            "hub": display_hub,
             "kb_refs": kb_refs,
         }
         if route_payload.get("error"):
-            payload["route_error"] = route_payload["error"]
+            # 对外只暴露白名单固定降级文案,上游异常原文绝不进入 route_error / reply
+            payload["route_error"] = _safe_fallback_error(route_payload.get("error"))
         elif route_payload.get("incomplete_od"):
             payload["od_incomplete"] = True
         elif route_payload:
@@ -197,14 +326,16 @@ class TransferAssistant:
         """记录活跃时刻;超 SESSION_CAPACITY 时按最近活跃淘汰最久不动者。
 
         被淘汰会话此前已写穿 SQLite,再次到访走 handle 的主键 load 恢复,合法会话行为不变。
+        由 self._lock(RLock)保护,可重入调用。
         """
-        self._touched[session_key] = time.monotonic()
-        overflow = len(self._sessions) - SESSION_CAPACITY
-        if overflow <= 0:
-            return
-        for sid in sorted(self._touched, key=self._touched.__getitem__)[:overflow]:
-            self._sessions.pop(sid, None)
-            self._touched.pop(sid, None)
+        with self._lock:
+            self._touched[session_key] = time.monotonic()
+            overflow = len(self._sessions) - SESSION_CAPACITY
+            if overflow <= 0:
+                return
+            for sid in sorted(self._touched, key=self._touched.__getitem__)[:overflow]:
+                self._sessions.pop(sid, None)
+                self._touched.pop(sid, None)
 
     # ------------------------------------------------------------ 各环节实现
 
@@ -212,9 +343,34 @@ class TransferAssistant:
         system = getattr(self._service, "system", None)
         return getattr(system, "llm", None)
 
-    def _nav_map(self) -> Optional[NavigationMap]:
-        system = getattr(self._service, "system", None)
-        return getattr(system, "nav_map", None)
+    def _display_hub(self, hub: Optional[str]) -> str:
+        """响应里展示的当前枢纽：显式/会话 hub → 服务当前激活枢纽 → 默认枢纽。"""
+        if hub:
+            return hub
+        active = getattr(self._service, "active_hub", None)
+        if isinstance(active, str) and active:
+            return active
+        return DEFAULT_HUB_ID
+
+    def _nav_map(self, hub: Optional[str] = None) -> Optional[NavigationMap]:
+        """hub 为 None 时取当前激活枢纽图;hub 非空时只查该枢纽,异常直接上抛不回退。"""
+        if hub is None:
+            system = getattr(self._service, "system", None)
+            return getattr(system, "nav_map", None)
+        getter = getattr(self._service, "nav_map_for_hub", None)
+        if callable(getter):
+            return getter(hub)
+        return None
+
+    def _navigation_for(self, hub: Optional[str] = None) -> Any:
+        """hub 为 None 时取当前激活导航适配器;hub 非空时只查该枢纽,异常直接上抛不回退。"""
+        if hub is None:
+            system = getattr(self._service, "system", None)
+            return getattr(system, "navigation", None)
+        getter = getattr(self._service, "navigation_for_hub", None)
+        if callable(getter):
+            return getter(hub)
+        return None
 
     def _plan_hub(
         self,
@@ -223,10 +379,19 @@ class TransferAssistant:
         origin_point,
         goal_point,
         od: Dict[str, str],
+        hub: Optional[str] = None,
+        navigation: Any = None,
     ) -> Dict[str, Any]:
-        plan = self._service.system.navigation.plan_with_preferences(
-            origin_point, goal_point, profile.to_cost_spec()
-        )
+        if navigation is None:
+            navigation = self._navigation_for(hub)
+        if navigation is None:
+            return {"error": HUB_FALLBACK_ERROR, "engine": "hub", "hub": self._display_hub(hub)}
+        try:
+            plan = navigation.plan_with_preferences(origin_point, goal_point, profile.to_cost_spec())
+        except (RuntimeError, ValueError) as exc:
+            # 无可行路径/导航图异常:对话不 500,固定文案降级(原文只进脱敏日志)
+            print(f"[hub] 枢纽内路线规划失败:{type(exc).__name__}: {sanitize_error_text(exc)}")
+            return {"error": HUB_FALLBACK_ERROR, "engine": "hub", "hub": self._display_hub(hub)}
         details = [f"枢纽内步行约 {plan['meters']} 米({plan['length']} 格)"]
         details.extend(plan["notes"])
         facility_bits = [
@@ -238,7 +403,7 @@ class TransferAssistant:
         if plan["soft_via"].get("landmark"):
             status = "已纳入" if plan["soft_via"].get("accepted") else "未纳入"
             details.append(
-                f"{landmark_label(plan['soft_via']['landmark'])}:{status}路线"
+                f"{nav_map.landmark_label(plan['soft_via']['landmark'])}:{status}路线"
             )
 
         tips = ["请跟随站内引导标识与电子屏指引前往目标检票口。"]
@@ -246,6 +411,7 @@ class TransferAssistant:
             tips.append("您的通行约束较严格,已自动放宽规划,请注意脚下设施类型。")
         return {
             "engine": "hub",
+            "hub": self._display_hub(hub),
             "od_source": "landmark",
             "origin_text": od.get("origin_text", ""),
             "destination_text": od.get("destination_text", ""),
@@ -256,20 +422,46 @@ class TransferAssistant:
             "tips": tips,
             "tags_on_path": plan["tags_on_path"],
             "soft_via": plan["soft_via"],
+            "degraded": bool(plan.get("degraded")),
+            "notes": list(plan.get("notes", [])),
         }
 
     def _plan_amap(self, message: str, prefs: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         try:
             return dict(self._service.plan_route(question=message, engine="amap", prefs=prefs or {}))
         except Exception as exc:  # 无高德 Key/网络失败时仍要给出可用的对话回答
-            return {"error": f"实时路线获取失败({exc})"}
+            # 上游异常原文可能含 URL query / key 参数:脱敏后只进服务端日志,对外固定文案
+            print(f"[amap] 实时路线获取失败:{type(exc).__name__}: {sanitize_error_text(exc)}")
+            return {"error": AMAP_FALLBACK_ERROR}
 
-    def _search_kb(self, message: str) -> List[Dict[str, Any]]:
+    def _search_kb(self, message: str, hub: Optional[str] = None) -> List[Dict[str, Any]]:
         refs: List[Dict[str, Any]] = []
-        if len(self._kb) == 0:
+        kb = self._kb
+        getter = getattr(self._service, "kb_for_hub", None)
+        if callable(getter):
+            try:
+                candidate = getter(hub)
+            except Exception as exc:
+                # 显式/会话 hub 的语料加载失败时不回退到其他枢纽/初始 KB,直接不给引用
+                if hub is not None:
+                    print(f"[kb] 枢纽语料不可用:{hub}:{type(exc).__name__}")
+                    return refs
+                candidate = None
+            if candidate is not None:
+                kb = candidate
+        if len(kb) == 0:
             return refs
+        kb_hub: Optional[str] = None
+        hub_getter = getattr(self._service, "kb_hub_for", None)
+        if callable(hub_getter):
+            try:
+                kb_hub = hub_getter(hub)
+            except Exception:
+                kb_hub = None
+        if not kb_hub:
+            kb_hub = hub or self._display_hub(hub)
         try:
-            for hit in self._kb.search(message, hub="shenzhen_north", top_k=3):
+            for hit in kb.search(message, hub=kb_hub, top_k=3):
                 refs.append(
                     {
                         "title": hit["doc"].get("title", ""),
@@ -315,7 +507,7 @@ class TransferAssistant:
                         session["pending_action"] = action   # 交给 handle 组装 payload
                     return say.strip() or reply.strip()
             except Exception as exc:  # 真实 LLM 失败:降级模板保证对话不中断,但失败必须可见
-                session["real_adapter_error"] = f"{type(exc).__name__}: {exc}"
+                session["real_adapter_error"] = sanitize_error_text(f"{type(exc).__name__}: {exc}")
         return self._template_reply(profile, route_payload, kb_refs)
 
     def _format_route_for_prompt(self, route_payload: Dict[str, Any]) -> str:
@@ -324,7 +516,7 @@ class TransferAssistant:
         if route_payload.get("incomplete_od"):
             return "乘客未给出完整起终点,请先确认需求并引导补充(如'从A口到地铁闸机')"
         if route_payload.get("error"):
-            return f"获取失败:{route_payload['error']}"
+            return f"获取失败:{_safe_fallback_error(route_payload.get('error'))}"
         lines = [f"引擎={route_payload.get('engine', '')}"]
         lines.extend(str(item) for item in route_payload.get("details", [])[:8])
         tips = route_payload.get("tips") or []
@@ -364,7 +556,8 @@ class TransferAssistant:
         if route_payload.get("incomplete_od"):
             lines.append("还差一点信息:请告诉我从哪儿出发、要到哪儿(比如「从A口到地铁闸机」),我就能给出完整路线。")
         elif route_payload.get("error"):
-            lines.append(f"暂时拿不到实时路线({route_payload['error']});建议先在站内引导屏确认目标方向。")
+            fallback = _safe_fallback_error(route_payload.get("error"))
+            lines.append(f"暂时拿不到实时路线（{fallback}）；建议先在站内引导屏确认目标方向。")
         elif route_payload:
             for detail in route_payload.get("details", [])[:6]:
                 lines.append(str(detail))

@@ -81,6 +81,31 @@ class TransferKB:
     def load_default(cls) -> "TransferKB":
         return cls.load(cfg.paths.kb_corpus)
 
+    @classmethod
+    def load_for_hub(cls, hub: str, corpus_path: Optional[Path] = None) -> "TransferKB":
+        """只加载属于某枢纽的语料（hub 字段匹配或未标注 hub 的通用条目）。
+
+        多枢纽并存时各枢纽使用独立 KB 视图，检索互不串库；语料文件缺失时返回空库。
+        """
+        path = Path(corpus_path) if corpus_path is not None else cfg.paths.kb_corpus
+        docs: List[Dict[str, Any]] = []
+        if path.exists():
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    doc = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(doc, dict):
+                    continue
+                doc_hub = doc.get("hub")
+                if doc_hub and doc_hub != hub:
+                    continue
+                docs.append(doc)
+        return cls(docs)
+
     def add(self, doc: Dict[str, Any]) -> None:
         title = str(doc.get("title") or "")
         content = str(doc.get("content") or "")

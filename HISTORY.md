@@ -1269,3 +1269,252 @@ LLM 自动挂载/直连化、动作协议、Dock 布局重构、导航页地图�
   0 告警;serve 重启后首页引用 `style.css?v=6.15`,浏览器实测(IAB 1280×720)
   连接线走列间、标题无穿字。
 - 版本号与 pyproject 不动(修复随 2.12.0 未推送批次);绝不 push,推送等人确认。
+
+## 2026-12-17 · v3.0.0 「枢纽指挥台」：双端设计系统重构 + 后端运行层加固 + 接口契约统一与多枢纽接入
+
+### 版本判定（为何是 3.0.0）
+
+- **主题**：从通用 AI 仪表盘到枢纽指挥台——以枢纽导向标识为母语的统一双端设计系统（站厅白昼 /
+  夜间调度、主舞台与站牌行程票、可解释动效与无障碍基线），配套生产化后端运行层、接口契约统一
+  与多枢纽导入能力。
+- **破坏契约检查**：主版本号来自设计系统与前端交互的整体升级（`--primary` 退役并拆为角色令牌、
+  双端结构与布局原语重排、弹层/导航/键盘语义变更），后端 API 既有路由、字段名、`{ok:false,error}`
+  错误信封与 `error` 兼容键保持不变；新增 `GET /api/hubs`、可选 `hub` 参数、`/api/settings` 的
+  `restart_required: []` 均为向后兼容增量，不传 `hub` 行为与改前一致。`configs/hub_default.json`
+  未被改动。
+- **版本联动**：`pyproject.toml` 与 `src/zhishuxing/__init__.py` 由 2.12.0 统一升为 **3.0.0**；
+  控制台侧栏 `side-ver` 同步 `v3.0.0`。测试计数 267 → 442（+175），CLI 子命令 11 → 12
+  （新增 `hub-import`），HTTP 路由 27 → 28 注册（新增 `GET /api/hubs`）。
+- 本版按六个批次完成，每批附批次记录与评审；发布整理阶段仅做版本号、HISTORY/TODO/AGENTS 与
+  受影响文档同步，不改功能实现、不做 git commit/push。
+
+### Added(新增)
+
+- **后端运行层加固（批次 1）**：
+  - 高德异常脱敏：`planning/amap.py` 的 `geocode` / `transit_route` 将 `requests.RequestException`
+    与响应解析错误转为 `AmapRequestError`（固定文案，继承 `ValueError`，不携带 URL/query/params）；
+    新增 `sanitize_error_text` 去除 query 串与 key/token/`sk-` 值；`assistant` 的 `_plan_amap`、
+    `_template_reply`、`_format_route_for_prompt` 与 `payload.route_error` 统一使用固定降级文案
+    `AMAP_FALLBACK_ERROR`，真实适配器失败日志同样脱敏。
+  - 档案持久化：`PassengerProfile` 新增显式 `to_dict()` / `from_dict()`（含 `has_priority_hint` /
+    `source` / `persona` / `hard` / `soft`，`priorities` 类型与 0..1 校验并归一到和为 1）；
+    `SessionStore.save` 在锁内快照并通过 `profile.to_dict()` 显式序列化，移除
+    `json.dumps(default=str)` 兜底；`assistant` 恢复统一走 `from_dict`，历史损坏/字符串档案捕获
+    降级并记录后自愈写回 dict。
+  - 设置热同步：`settings.save_settings` 增加 `on_saved` / `decorate_state` 可选回调（保留原有
+    位置签名与五道闸）；`webapp.service.sync_llm_from_settings` 在 `SILICONFLOW_*` 变化时重建真实
+    适配器、构造失败回退 Mock 并记录原因、清空密钥切回 Mock 并 `close()` 旧适配器；`GET/POST
+    /api/settings` 的 `capabilities.llm_real` 反映实际挂载适配器状态；`read_state` 新增
+    `restart_required: []`（加在 state 内以保持既有 POST 顶层键集合断言不变）。
+  - 并发与生命周期：`settings.write_settings` 加模块级 `threading.Lock`，临时文件改用
+    `tempfile.mkstemp(dir=env.parent)` 唯一路径并在替换失败时清理；`SessionStore.save` 锁内快照；
+    `TransferAssistant` 会话表 `RLock` + 单会话锁分段加锁；`SessionStore.close()` 幂等并接入
+    service/app 关闭钩子（`create_app` 经 `atexit` 注册 `service.close`）。
+  - RL 策略加载：`service.rl_load_policy` 与 `rl.runtime.load_policy` 校验 `checkpoint_dir` 解析后
+    必须位于 `cfg.paths.model_dir` 之内（拒绝绝对越界与 `..`，非法抛 `ValueError` → 路由 400），
+    缺省仍用既有默认目录且不再永久改写 `model_dir`；`torch.load` 显式传 `map_location="cpu",
+    weights_only=True`；加载异常只返回固定摘要，不回显异常原文。
+- **接口契约统一与多枢纽接入（批次 2）**：
+  - 路由层统一 400 校验：`webapp/app.py` 新增 `json_object_body()` 与字段校验助手，对非对象 JSON 体、
+    非字符串 `message`/`question`、坐标缺失/非 2 元数值、`via` 非字符串、`config` 非对象或字段为
+    null、`groups` 非数组、`epochs` 非数字或超出 1..500、非对象 `/api/navigation/load` 与
+    `/api/llm/load` 请求体统一返回 `{ok:false,error:...}` 400；`service.simulate_finetune_metrics`
+    直调同样校验 `epochs` 上界；`parse_groups` 校验 `via_landmarks` 每个元素为非空字符串。
+  - 枢纽注册表与导入器：新增 `core/hubs.py`（读取 `configs/hubs.json`，校验 id/导航图相对路径
+    拒绝穿越/kb_hub；默认内置 `shenzhen_north -> configs/hub_default.json`，注册表缺失时向后兼容
+    回退）与 `core/hub_import.py`（纯标准库平面图/CAD 交换 JSON 校验与转换，输出与
+    `hub_default.json` 同构的导航图，校验越界坐标、非法标签、重复地标、别名冲突、默认起终点
+    不可达）；`navigation.py` 的标签/别名表按枢纽数据加载（`hub_default.json` 走既有默认值）；
+    `config.kb_sources_dir` 按 hub 解析；`assistant` 的 KB 检索与会话记忆使用当前枢纽。
+  - 接口增量：新增 `GET /api/hubs`；`POST /api/chat`、`/api/plan`、`/api/navigation/load`、
+    `/api/navigation/plan` 接受可选 `hub` 字符串（未知/非字符串 400）；service 按 hub 管理导航图
+    与独立 KB 缓存（切换不串图不串库）。
+  - CLI：`zhishuxing hub-import --source <file> --hub <id> --name <name> --out configs/... --register
+    [--preview]` 写入注册表并输出 ASCII/摘要预览；`kb-ingest --hub <id>` 与注册表 `kb_hub` 联动。
+  - 夹具与测试：新增 `tests/fixtures/hubs/`（第二枢纽交换 JSON 与损坏样例）、
+    `tests/test_hub_import.py` 双枢纽端到端（导入→注册→`kb-ingest`→`GET /api/hubs` 含 2 项→按
+    hub 检索/规划/导航加载→不传 hub 默认仍走 `shenzhen_north`）。
+- **设计系统基座（批次 3）**：新增 `docs/DESIGN.md` 作为令牌与语义色单一事实源；品牌主色按角色
+  拆为 `--brand-fill` / `--brand-fill-hover` / `--brand-on` / `--brand-text` / `--brand-soft` 并
+  退役 `--primary`（桌面、移动端、`admin_login` 三端同值）；状态色与灰阶统一、亮色 `--t3` 提至
+  `#5b6780`、`--t4` 只留装饰描边；实色焦点环 `--focus-ring`（固定夜间场景侧栏/欢迎页局部覆盖
+  `#a5b4fc`）；定义信号色语义与设施「色+纹样+字」三元编码（`FACILITY_STYLE` + `CanvasPattern`
+  双端同表、图例去内联 hex）；移除数据文字渐变（仅保留 hero h1 em 品牌渐变）；`icons.svg`
+  升 `v6.1` 并新增 24 网格描边 symbol，清理 emoji / `⟳` / `✓` / `✕`；两端统一字体栈、中文展示
+  字重封顶 700、ID/坐标等宽、移动端英文眉题改中文微标签；定义圆角三档与 4px 间距刻度；
+  `style.css` 按 tokens → base → shell/layout → components → states → motion → responsive →
+  reduced 分层重排并合并重复覆盖、删除死 keyframes；`admin_login.html` 同源令牌。
+- **桌面控制台主舞台（批次 4）**：新增 `.stage-grid` / `.band` 布局原语（右轨 320px、≤1180px
+  下移、`.grid-4` 960–1100 2×2、≥1440 main 上限 1320px）；枢纽导航画布通栏 + 内联 OD 条；RL
+  奖励曲线通栏 band；路线规划 4 KPI 置顶 + 站序时间线；概览四步上手改 localStorage 打勾清单
+  （`zsx_onboarding_v1`）并新增仅组合既有接口的运行态势带；分析报告 5/7 分栏 + 原生 `<dialog>`
+  灯箱替代 `window.open`（←/→/Escape、焦点归还、既有前后对比报告可拖拽分屏，按子图网格元数据
+  计算裁剪比例）；`fitCanvas` DPR-aware（≤2×）覆盖 6 张画布、`drawLineChart` 补 x 轴刻度/单位、
+  十字线与键盘读数、空态提示；报告图暗色下置浅色纸面卡片；折叠态 Dock 命令条、cmdk 与
+  `llm-panel` dialog 语义（焦点陷阱/Escape/归还/分组/高亮）、对话路线结果改行程票摘要卡并
+  跳转路线规划展开；`switchTab` 聚焦 `#page-title`、`aria-current="page"`、Alt+1..7 切换视图、
+  IME Enter 守卫；工作台常驻无限动画清零、桌面 `backdrop-filter` ≤2 且全部有
+  `reduced-transparency` 实色回退；路线描线与图表统一 560ms + reduced-motion 直出终态。
+- **移动端站牌与行程票（批次 5）**：令牌/刻度/字重全量应用，设施三元表与图例同桌面；路线页保留
+  OD 打孔票卡并新增 4/5/6 号线+高铁线路徽章、站序条（起点→安检→闸机→站台）、3 主 + 1 次 KPI、
+  `bottom-nav` 上方粘性主按钮（`btnStartNav` / `btnShare`）与 safe-area 四边；导航页新增
+  「下一步」大字号指令；`navCanvas` 补 `role="img"` + 中文 `aria-label` + 文本替代表与
+  `aria-live`；启动屏专属光球/颗粒，`glowBreath`/`icoBreath` 删除，`.topbar`/`.composer-wrap`/
+  `.toast` 去 blur、仅 `.bottom-nav` 一层 `backdrop-filter`，常驻无限动画 ≤2 且仅
+  transform/opacity；底栏 4 项与设置 3 行改原生 `<button>`、`#crowdHead` 键盘可达、触控目标
+  ≥44×44、`#historySheet` 补 modal 语义/焦点陷阱/Escape/归还、`switchPage` 聚焦页面标题；新增
+  `--dur-theme`，散落时长归 `--dur-3`/`--dur-4`，sheet 退场比进场快约 20%，`animateNavRoute`
+  reduced-motion 直出终态；`requestChat` 发送 `strategy/walk/crowd/note`（移除不生效的
+  `transit`/`pace`），新增离线常驻「离线演示」徽章；`manifest.webmanifest` 主题色同步
+  （`#4f46e5` / `#f5f6fa`）；`sw.js` 预缓存未增删，`CACHE_NAME` 保持 `zhishuxing-mobile-v15`。
+- **文档与测试新增（批次 6）**：`docs/DESIGN.md` 建立并链接自 `docs/CODE-STYLE.md`、`README.md`、
+  `docs/ARCHITECTURE.md` 与 `web/README.md`；新增 `tests/test_design_tokens.py`、
+  `tests/test_hub_import.py`、`tests/test_frontend_regression.py` 双端契约/预算/无障碍断言；
+  `docs/TESTING.md` 增补 `zhishuxing verify` 门禁、v3.0.0 新增测试文件与触发项；`configs/README.md`
+  补注册表与导入说明；`docs/GET-START.md` 补 12 子命令、`GET /api/hubs`、`hub` 参数与设置热同步；
+  `tests/README.md`、`src/README.md`、`目录说明.md` 按新文件/夹具/计数同步。
+
+### Changed(变更)
+
+- **`/api/plan` hub 引擎偏好对齐（批次 2）**：`service.plan_route` 的 via 分支复用/整合
+  `plan_with_preferences`（软必经、硬约束不可达放宽、notes/soft_via/degraded/tags_on_path 回填），
+  `「从A口经安检到地铁闸机」+ 卫生间/轮椅 prefs` 与 `/api/chat` 表现一致；无解返回 400 错误信封；
+  `_via_landmarks_for()` 不再盲目回退内部 id `security`，缺失时返回明确中文 `ValueError`。
+- **高德 OD 提取（批次 2）**：`call_llm_extract_od` 改走共享 LLM 客户端配置（读取
+  `SILICONFLOW_TIMEOUT`、`trust_env=False`、有界重试）并显式 `close()`；LLM 返回起终点为空或非
+  字符串时回退 `extract_od_locally` 并标 `_source="regex"`。
+- **多枢纽不串图约定（批次 2 评审批）**：`assistant` 仅在未指定 hub 时读取激活枢纽导航图；显式/
+  会话记忆 hub 直接取该 hub 导航图且不回退；指定/记忆的 hub 导航图缺失、损坏或已从注册表移除时，
+  `/api/chat` 按固定 `HUB_FALLBACK_ERROR` 降级（`engine=hub`、带 `route_error`、不返回 `route`），
+  `route_error` 只允许 `AMAP_FALLBACK_ERROR` / `HUB_FALLBACK_ERROR` 两个固定文案进入响应；已移除
+  的记忆 hub 清除会话记忆并回退默认枢纽；`/api/plan` 与 `/api/navigation/load` 返回 400；
+  `_search_kb()` 语料加载失败返回空引用而不回退其他枢纽。
+- **设计系统重排与清理（批次 3）**：`style.css` 分层与最终生效声明保持等价；删除无引用
+  `@keyframes` 与死动画；保留 `app.js` 依赖的全部类名/ID 与「必须显式落到终态」哨兵注释；
+  缓存版本 `style.css?v=` / `app.js?v=` 已随改动递进，图标 sprite 全部引用 `?v=6.1`。
+- **桌面与移动动效口径（批次 4/5）**：`docs/CODE-STYLE.md` 更新频次门、`--dur-theme`、
+  `--ease-spring` 仅 sheet/气泡落定具名豁免、数据解释动效、氛围预算、手势动效与降级要求；
+  离场约快进场 20%，不新增第 4 缓动或第 5 时长档；不恢复滚动耦合 reveal、主按钮保持
+  纯色、hover 明度不引入 `brightness()`。
+- **概览/报告/导航布局（批次 4）**：`planDetails` / `planTips` 插值统一 `esc()`（修复 DOM 注入）；
+  `.chat-analysis` 不再承载整张路线卡与 620×290 画布；`window.open` 不再用于画廊；`app.js`
+  不再硬编码 `"Microsoft YaHei"`，画布字体读 computed 字体栈；桌面 `.icon-btn` 28→32、
+  `.theme-btn`/`.side-toggle` 26→32。
+- **移动端无障碍与氛围（批次 5）**：常驻无限循环收至 ≤2 类（`pulseBar`/`tierPulse`，仅
+  transform/opacity），`tierPulse` 仅 `tier-bad`、`dashFlow` 仅空态一次性；`reduced-transparency`
+  覆盖 `.topbar` / `.bottom-nav` / `.composer-wrap` / `.toast` / `.splash-mark` / `.sheet-mask`
+  并保留哨兵注释；`reduced-motion` 增加终态哨兵与 `transition-delay:0`。
+
+### Fixed(修复)
+
+- **高德上游异常经 `/api/chat` 回显密钥**：伪造含 `key=sk-SECRET123` 的上游异常时，响应 JSON、
+  `route_error`、`reply` 均不含 `sk-SECRET123` 与 `key=`（`tests/test_api.py`、`tests/test_amap.py`）。
+- **乘客档案重启丢失**：首轮含轮椅/老人/优先级约束的对话写入后，新建 store/assistant 恢复第二轮，
+  `hard`/`soft`/`persona`/`priorities`/`has_priority_hint` 完整保留；损坏旧字符串档案降级不 500。
+- **`verify` 在 `ADMIN_PASSWORD` 下管理端点 FAIL 与远程不可达抛 traceback**：本地模式先用未认证
+  客户端确认管理端点 401（保留自检），再用该口令登录 `/api/admin/login` 换取 Cookie 后探测受保护
+  管理 POST；远程 fetch 捕获非法 URL `ValueError` 与 `requests.RequestException`（含 Timeout），
+  记录 FAIL 行并继续产出报告、返回码 1。
+- **设置保存后 LLM 适配器不同步**：`POST /api/settings` 写入伪造 `SILICONFLOW_API_KEY` 后
+  `service.system.llm` 切换为真实适配器且 `GET` 显示 `llm_real=true`；清空后回 Mock 且旧适配器
+  `close()` 被调用；并发保存两个键后 `.env` 两个更新均存在不丢失。
+- **客户端可修正非法输入返回 500**：参数化 400 用例覆盖非对象请求体、非字符串 `message`/
+  `question`、坐标缺失/非 2 元数值、`via` 元素非字符串/对象、`config` 非对象或字段 null、
+  `groups` 非数组、`via_landmarks` 元素非字符串、`epochs='abc'`/`1e8` 等，错误信封不含异常原文。
+- **`/api/plan` hub 引擎偏好旁路**：`via` 分支与 `/api/chat` 的软必经、设施统计与
+  `soft_via`/`degraded` 语义一致；无解 400 而非 500。
+- **RL 任意目录加载与 `weights_only`**：越界 `checkpoint_dir` 返回 400 且 `model_dir` 不变；
+  `torch.load` 调用参数含 `weights_only=True`；加载错误响应不含原始异常文本。
+- **移动端偏好 `note` 丢失**：移动端同形 prefs（含「优先直梯、少走楼梯」）POST `/api/chat` 后档案
+  `hard=avoid_stairs`、`soft=prefer_elevator/least_walk/avoid_crowd` 且回复体现约束。
+- **前端审查低对比对归零**：暗色白字 on `#818cf8` 2.98、白 on `#6366f1` 4.47、移动暗色 primary
+  文本 3.82、`--t4` on 白 2.56、侧栏标签 2.99–3.32、`badge.ok` 3.50/3.37、`admin .back`
+  2.71–3.01 等由 `tests/test_design_tokens.py` 按 WCAG 相对亮度公式断言归零；焦点环 ≥3:1
+  （固定夜间场景局部覆盖）；有意义 UI 图标不再使用 `--t4`。
+- **灯箱分屏对比几何**：`REPORT_COMPARE` 显式记录子图网格 `grid.cols × grid.rows` 与每块 pane
+  的 `col/row`，`compareAspectRatio()` 以单格裁剪比例设置舞台宽高，修复整图比例导致的拉伸。
+
+### 测试
+
+- 用例 267 → **442**（+175）：批次 1–2 为后端负向回归（脱敏、档案往返与损坏降级、适配器热切换/
+  清空/失败回退、并发 `.env` 写与临时文件清理、会话并发与关闭、RL 白名单/`weights_only`/错误
+  摘要、verify 鉴权与远程异常、400 参数化、plan 偏好对齐、amap OD 回退、双枢纽 E2E）；批次 3–6
+  为设计令牌对比度、双端口径/预算/无障碍结构回归、跨端 prefs 契约与 finding 12 测试空白补齐
+  （16 组临时回退实现负向验证：回退变红、恢复变绿并字节原样恢复）。
+- 全部新测试离线确定性：使用临时 workspace / 临时 SQLite / monkeypatch 桩，不发起真实网络、
+  不依赖真实 `.env` 密钥/Unity/torch 训练依赖；既有 `mask_value` 与五道闸测试断言未改动。
+
+### 验证(发布时实跑)
+
+- `python -m pip install -e . --no-deps --no-build-isolation` → `Successfully installed
+  zhishuxing-3.0.0`（卸载旧 2.12.0）；`python -c "import zhishuxing, importlib.metadata as
+  m;print(zhishuxing.__version__, m.version('zhishuxing'))"` → `3.0.0 3.0.0`；
+- `python -m pytest` → **442 passed**, 1 warning（`tests/test_real_data.py` 的 matplotlib
+  tight_layout 告警），40.44s，退出码 0；
+- `python -m pytest -o addopts="" --collect-only -q` → `442 tests collected in 2.04s`；
+- `python -m pyflakes src/ scripts/ tests/` → 0 告警，退出码 0；
+- `zhishuxing smoke` → `Web smoke test passed.`，退出码 0；
+- `zhishuxing verify` → `VERIFY PASS:部署验收全部通过。(警告 2 条:['授权状态', '管理端鉴权'])`，
+  退出码 0（本机 `.env` 已配密钥、未设 `ADMIN_PASSWORD`、无 `license.lic`）；
+- `zhishuxing analyze --report all` → 7 行 `OK`，退出码 0；
+- `zhishuxing hub-import --help` → 退出码 0，列出 `--source/--hub/--name/--out/--register/
+  --preview/--description`；
+- 文档门禁（批次 6 实跑）：`Project/文档标准/` 下 `python check_docs.py zhishuxing` →
+  `[OK] zhishuxing`、`阻断 无，提醒 无`、exit=0。
+
+### 未完成与遗留(如实)
+
+- **待人工复核（本环境未自动验证，不宣称通过）**：真实浏览器渲染走查与对比截图（1024×768 /
+  1280×720 首屏可见主对象、暗色主题、报告纸面与灯箱分屏、圆角/围栏观感）；真机 PWA 走查
+  （iOS/Android 添加主屏、360×780 与 390×844、safe-area 四边、软键盘弹起）；帧率/GPU 负载与
+  中低端安卓 blur/颗粒/合成层开销；Windows 字体回退（Microsoft YaHei、等宽字体、
+  `font-synthesis-weight`）与纹样/色弱目视辨识度；中文输入法真机组合态；真实外网/高德/硅基流动/
+  Unity `train` 路径。
+- Ed25519 授权升级（TODO #5）、Unity 录屏判据（TODO #3）、C 端小程序（TODO #7）不在本版范围。
+- 后端 matplotlib 报告配色对齐 `--chart-*` 未纳入本版（前端已改纸面承载与灯箱）。
+- `sw.js` 未增删预缓存资源，`CACHE_NAME` 维持 `zhishuxing-mobile-v15`；发布若调整预缓存清单需
+  同步升版本。
+- 按任务边界未修改 `.env`/密钥、未执行 git commit/push；本地 tag 与推送由发布流程人工确认。
+
+## 2026-12-17 · v3.0.0 界面体验修复（追加）
+
+### Fixed(修复 · 截图走查五类前端问题)
+
+- **侧栏收起/展开后活动药丸错位与双活动指示冲突**：`setSideCollapsed()` 立即与下一帧重算
+  `moveNavPill(true)`，`initNavPill()` 用 `ResizeObserver` 监听 `.nav-scroll`/`.sidebar` 跟随
+  宽度过渡；移除 `.nav-item.active::before` 左侧竖条，只保留 `.nav-pill` 滑动背景作为唯一
+  活动指示；收起态隐藏 `.nav-label` 分组文字并以组间 12px 间距分组，移除 9px 小字。
+- **助手 Dock 头部窄宽折行与浮窗底栏拥挤**：标题/徽章/“新会话”按钮改为防折行（标题超宽
+  省略号），`.dock-head-actions` 不收缩；浮窗头部收紧内边距与按钮间距，浮窗底栏隐藏重复的
+  模式徽章与 `⌘K` 快捷键提示，400px 输入框保持 209px 可用宽度；≤520px 视口隐藏头部重复徽章；
+  空会话消息区与示例 chips 贴底对齐，消除中间大段空白。
+- **命令面板搜索框焦点环生硬矩形**：`.cmdk-head` 增 8px/12px 内边距，焦点指示改为
+  `.cmdk-head:focus-within::after` 的 10px 圆角 2px 实色焦点环；输入框自身 outline 透明，
+  不再出现贴边直角双线。
+- **设置页密度失衡、顶栏透底与排版细节**：设置页使用 `.settings-grid` 非对称双栏
+  （`minmax(0,1.55fr) minmax(320px,1fr)`、`align-items:start`），右卡粘性定位并在 1100px 以下
+  恢复直排；1101–1380px 右卡降级表转纵向行避免窄列单字折行；`--topbar-bg` 不透明度提至 .94
+  并加强滚动阴影；统一顶栏 chip 中文冒号、掩码全角括号与「清除」不拆词（`.nowrap`）。
+- 静态资源查询版本升为 `style.css?v=6.18`、`app.js?v=6.13`。
+
+### 测试与验证
+
+- `tests/test_frontend_regression.py` 新增 4 条结构回归（侧栏药丸同步与单活动指示、Dock 头部
+  防折行/紧凑浮窗栏、cmdk 容器焦点环、设置页布局与排版），用例 442 → **446**。
+- Chrome headless 实测（1440×900 / 1280×720 / 1024×768 / 390×780）：侧栏收起与展开态
+  `.nav-pill` 与当前项 dx/dy/dw/dh 均为 0；400px 浮窗头部标题/按钮单行、输入框宽 209px；
+  390px 浮窗无横向溢出；设置页 1440/1280 双栏、1024 单栏且无横向溢出；页面/console 错误 0。
+
+## 2026-12-17 · v3.0.0 侧栏图标动效（追加）
+
+### Added(新增)
+
+- 侧栏导航图标引入类 Muse.ai 的“到站”微交互：`.nv-ico::before` 渐变光晕在精确指针悬停与
+  激活态旋入展开；悬停时图标微抬/缩放/倾转（`translateY(-2px) scale(1.14) rotate(-6deg)`），
+  按压短促压缩；切换活动项时由 `switchTab()` 给新活动 `.nv-ico` 加一次性 `.nav-pop` 播放
+  `navIconPop` 弹起落定（`--dur-3`/`--ease-out`，`animationend` + 300ms 兜底摘除，
+  `prefers-reduced-motion` 下不触发）。
+- 复用既有缓动/时长档与精确指针对焦门控，无新增无限动画；静态资源版本升为
+  `style.css?v=6.19`、`app.js?v=6.14`。Chrome headless 实测：激活光晕 opacity 0.9、悬停
+  0.78 且图标 transform 生效、切换时 `.nav-pop`/`navIconPop` 触发并自动摘除、收起态悬停
+  同样生效、页面与 console 错误 0。

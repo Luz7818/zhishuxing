@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/assets/favicon.svg" />
   <link rel="icon" type="image/png" sizes="32x32" href="/static/assets/favicon-32.png" />
   <link rel="apple-touch-icon" href="/static/assets/logo-mark.svg" />
-  <link rel="stylesheet" href="/static/style.css?v=6.15" />
+  <link rel="stylesheet" href="/static/style.css?v=6.19" />
   <script>document.documentElement.classList.add("js");</script>
   <script>
     /* 服务端注入的运行配置：高德 JS Key 仅在配置了环境变量时存在 */
@@ -31,7 +31,7 @@
   </div>
   <div class="hero">
     <div class="hero-inner">
-      <span class="hero-chip"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-spark"/></svg>真正懂乘客 · 需求档案 · 偏好感知规划 · 经验知识库</span>
+      <span class="hero-chip"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-spark"/></svg>真正懂乘客 · 需求档案 · 偏好感知规划 · 经验知识库</span>
       <h1>综合枢纽<em>智慧换乘</em>引导系统</h1>
       <p class="hero-slogan">乘客一句话表达需求 —— 赶时间、优先直梯、途经卫生间、带老人行李<br>
         智枢星解析<b>结构化需求档案</b> → 偏好感知规划最优路线 → 引用<b>站内换乘经验</b>解释"为什么这样走"<br>
@@ -42,11 +42,11 @@
       </div>
       <div class="hero-stats" id="welcome-stats"></div>
       <div class="feature-row reveal">
-        <div class="feat"><div class="f-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-idcard"/></svg></div><div class="f-t">需求档案理解</div>
+        <div class="feat"><div class="f-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-idcard"/></svg></div><div class="f-t">需求档案理解</div>
           <p>规则关键词 + LLM 双通道把自然语言解析成结构化 PassengerProfile:优先级权重、硬约束、软偏好与乘客画像,多轮对话增量合并,"我现在有点赶时间"也能听懂。</p></div>
-        <div class="feat"><div class="f-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-prefroute"/></svg></div><div class="f-t">偏好感知规划</div>
+        <div class="feat"><div class="f-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-prefroute"/></svg></div><div class="f-t">偏好感知规划</div>
           <p>枢纽导航图建模直梯/扶梯/楼梯/拥挤区设施层,加权 A* 让"优先直梯"真实改变路径;"途经卫生间"作软必经点顺路纳入,轮椅楼梯禁行,不可行时自动降级并如实说明。</p></div>
-        <div class="feat"><div class="f-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-book"/></svg></div><div class="f-t">换乘经验知识库</div>
+        <div class="feat"><div class="f-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-book"/></svg></div><div class="f-t">换乘经验知识库</div>
           <p>整理公开攻略与站方指引沉淀为结构化语料,kb-ingest 持续收录任意网页文本,BM25 检索为每条路线附上"过来人经验"并注明来源。</p></div>
       </div>
       <div class="cmp-card reveal">
@@ -68,7 +68,7 @@
       </div>
       <div class="hero-foot reveal">全链路离线可演示<span class="sep">·</span>Mock 确定性降级<span class="sep">·</span>高德真实路线双引擎<span class="sep">·</span>PWA 乘客端</div>
     </div>
-    <!-- 活体动线:光点沿换乘路径巡航(纯 CSS offset-path,reduced-motion 下自动消失) -->
+    <!-- 活体动线:光点沿换乘路径巡航(纯 CSS offset-path,仅欢迎页,reduced-motion 下自动消失) -->
     <div class="hub-lines hub-hero" aria-hidden="true">
       <i style="offset-path:path('M -60 640 C 260 600, 380 300, 640 320 S 1120 480, 1580 380');animation-duration:15s;animation-delay:-3s"></i>
       <i style="offset-path:path('M -60 240 C 240 280, 420 520, 700 560 S 1180 660, 1580 580');animation-duration:12s;animation-delay:-7s"></i>
@@ -83,25 +83,25 @@
     <div class="brand">
       <img class="logo" src="/static/assets/logo-mark.svg" alt="智枢星" />
       <div class="bt"><b>智枢星</b><span>综合枢纽智慧换乘引导系统</span></div>
-      <button id="side-toggle" class="side-toggle" title="收起 / 展开侧栏" aria-label="收起或展开侧栏"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-panel"/></svg></button>
+      <button id="side-toggle" class="side-toggle" title="收起 / 展开侧栏" aria-label="收起或展开侧栏"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-panel"/></svg></button>
     </div>
     <div class="nav-scroll">
       <div class="nav-label">工作台</div>
-      <button class="nav-item active" data-tab="overview"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-overview"/></svg></span><span class="nv-txt">概览</span></button>
-      <button class="nav-item" data-tab="plan"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-plan"/></svg></span><span class="nv-txt">路线规划</span></button>
+      <button class="nav-item active" data-tab="overview" aria-current="page" title="概览 (Alt+1)"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-overview"/></svg></span><span class="nv-txt">概览</span></button>
+      <button class="nav-item" data-tab="plan" title="路线规划 (Alt+2)"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-plan"/></svg></span><span class="nv-txt">路线规划</span></button>
       <div class="nav-label">枢纽运营</div>
-      <button class="nav-item" data-tab="navigation"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-hub"/></svg></span><span class="nv-txt">枢纽导航</span></button>
-      <button class="nav-item" data-tab="flow"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-flow"/></svg></span><span class="nv-txt">客流面板</span></button>
-      <button class="nav-item" data-tab="rl"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-rl"/></svg></span><span class="nv-txt">RL 智能体</span></button>
-      <button class="nav-item" data-tab="reports"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-reports"/></svg></span><span class="nv-txt">分析报告</span></button>
+      <button class="nav-item" data-tab="navigation" title="枢纽导航 (Alt+3)"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-hub"/></svg></span><span class="nv-txt">枢纽导航</span></button>
+      <button class="nav-item" data-tab="flow" title="客流面板 (Alt+4)"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-flow"/></svg></span><span class="nv-txt">客流面板</span></button>
+      <button class="nav-item" data-tab="rl" title="RL 智能体 (Alt+5)"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-rl"/></svg></span><span class="nv-txt">RL 智能体</span></button>
+      <button class="nav-item" data-tab="reports" title="分析报告 (Alt+6)"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-reports"/></svg></span><span class="nv-txt">分析报告</span></button>
       <div class="nav-label">系统</div>
-      <button class="nav-item" data-tab="settings"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sliders"/></svg></span><span class="nv-txt">设置</span><span class="nv-flag hidden" id="settingsFlag" title="有配置项未填写">待配置</span></button>
+      <button class="nav-item" data-tab="settings" title="设置 (Alt+7)"><span class="nv-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-sliders"/></svg></span><span class="nv-txt">设置</span><span class="nv-flag hidden" id="settingsFlag" title="有配置项未填写">待配置</span></button>
     </div>
     <div class="side-foot">
       <div class="sys-status"><span class="dot" id="health-dot"></span><span id="health-text">连接中…</span></div>
       <div class="meta-row">
-        <span id="side-ver">v2.12.0</span><span class="msep">·</span><span id="side-llm" title="LLM 适配器模式">LLM:—</span>
-        <button id="theme-toggle" class="theme-btn" title="切换明暗主题" aria-label="切换明暗主题"><svg class="ic t-moon" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-moon"/></svg><svg class="ic t-sun" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sun"/></svg></button>
+        <span id="side-ver">v3.0.0</span><span class="msep">·</span><span id="side-llm" title="LLM 适配器模式">LLM:—</span>
+        <button id="theme-toggle" class="theme-btn" title="切换明暗主题" aria-label="切换明暗主题"><svg class="ic t-moon" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-moon"/></svg><svg class="ic t-sun" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-sun"/></svg></button>
       </div>
     </div>
   </aside>
@@ -111,15 +111,15 @@
     <header class="topbar">
       <div class="topbar-left">
         <div>
-          <h2 id="page-title">概览</h2>
+          <h2 id="page-title" tabindex="-1">概览</h2>
           <div class="sub" id="page-sub">系统状态总览与快捷入口</div>
         </div>
       </div>
       <div class="chipbar">
-        <button class="topbar-cmdk" onclick="openCmdk()" title="命令面板(Ctrl/⌘+K)">
-          <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-search"/></svg> 搜索 / 命令 <span class="kbd">Ctrl K</span>
+        <button class="topbar-cmdk" id="btnOpenCmdk" onclick="openCmdk(this)" title="命令面板(Ctrl/⌘+K)">
+          <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-search"/></svg> 搜索 / 命令 <span class="kbd">Ctrl K</span>
         </button>
-        <span class="chip" id="policyChip">策略:—</span>
+        <span class="chip" id="policyChip">策略：—</span>
         <span class="chip" id="health-chip">—</span>
         <span class="chip" id="lic-chip" hidden></span>
       </div>
@@ -127,6 +127,14 @@
     <main>
       <!-- ================= 概览 ================= -->
       <section class="page active" id="tab-overview">
+        <div class="band ops-band" id="opsBand" aria-label="运行态势带">
+          <div class="ops-item"><span class="ops-label">服务状态</span><b class="ops-val" id="opsHealth">连接中…</b></div>
+          <div class="ops-item"><span class="ops-label">导航图</span><b class="ops-val mono" id="opsNav">—</b></div>
+          <div class="ops-item"><span class="ops-label">策略来源</span><b class="ops-val" id="opsPolicy">—</b></div>
+          <div class="ops-item"><span class="ops-label">奖励 最新 / 最佳</span><b class="ops-val mono" id="opsReward">—</b></div>
+          <div class="ops-item"><span class="ops-label">最新训练步数</span><b class="ops-val mono" id="opsStep">—</b></div>
+        </div>
+
         <div class="grid-4">
           <div class="kpi accent"><div class="kpi-label">当前策略</div><div class="kpi-value" id="kpiPolicy">—</div><div class="kpi-foot">MADDPG 权重 / 启发式回退</div></div>
           <div class="kpi"><div class="kpi-label">最新训练步数</div><div class="kpi-value" id="kpiSteps">—</div><div class="kpi-foot" id="kpiStepsFoot">检查点加载后显示</div></div>
@@ -134,20 +142,20 @@
           <div class="kpi ok"><div class="kpi-label">奖励数据</div><div class="kpi-value" id="kpiRewards">—</div><div class="kpi-foot">*_env_*.npy 评估序列</div></div>
         </div>
 
-        <div class="grid-2" style="margin-top:18px">
+        <div class="grid-2 overview-grid">
           <div class="card">
-              <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-bolt"/></svg>快捷操作</h3>
+              <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-bolt"/></svg>快捷操作</h3>
             <p class="desc">常用链路一键直达，执行后自动跳转到对应视图。</p>
             <div class="row">
-              <button class="btn" id="btnQuickSim"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sim"/></svg>运行引导仿真</button>
-              <button class="btn subtle" id="btnQuickPanel"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-flow"/></svg>生成客流面板</button>
-              <button class="btn subtle" id="btnQuickPolicy"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-download"/></svg>加载最新权重</button>
-              <button class="btn subtle" id="btnQuickReports"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-reports"/></svg>运行全部报告</button>
+              <button class="btn" id="btnQuickSim"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-sim"/></svg>运行引导仿真</button>
+              <button class="btn subtle" id="btnQuickPanel"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-flow"/></svg>生成客流面板</button>
+              <button class="btn subtle" id="btnQuickPolicy"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-download"/></svg>加载最新权重</button>
+              <button class="btn subtle" id="btnQuickReports"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-reports"/></svg>运行全部报告</button>
             </div>
             <div class="callout" id="overviewGuidance" style="margin-top:16px;display:none"></div>
           </div>
           <div class="card">
-              <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-pulse"/></svg>系统状态</h3>
+              <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-pulse"/></svg>系统状态</h3>
             <p class="desc">运行环境与关键组件实时状态。</p>
             <table class="table">
               <tbody>
@@ -161,97 +169,110 @@
         </div>
 
         <div class="card steps-card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-prefroute"/></svg>四步上手</h3>
-          <p class="desc">从一句话需求到可视化报告的完整演示链路，每一步都可以从左侧导航随时回访。</p>
-          <ol class="steps">
-            <li class="step"><span class="s-dot num">1</span>
-              <div class="s-body"><b class="s-t">说出需求</b><p>在底部对话栏用一句话描述「赶时间 / 带老人 / 优先直梯」，智能助手解析成结构化需求档案并直接给出路线。</p></div></li>
-            <li class="step"><span class="s-dot num">2</span>
-              <div class="s-body"><b class="s-t">规划路线</b><p>枢纽导航页点选两格设定起终点，或在路线规划页选择引擎与偏好，方案实时绘出。</p></div></li>
-            <li class="step"><span class="s-dot num">3</span>
-              <div class="s-body"><b class="s-t">运行仿真</b><p>RL 智能体页一键仿真多智能体引导通行，查看到达率、拥堵峰值与轨迹快照。</p></div></li>
-            <li class="step"><span class="s-dot num">4</span>
-              <div class="s-body"><b class="s-t">生成报告</b><p>分析报告页七类图表一键产出，结果输出到 data/outputs 并在画廊预览。</p></div></li>
+          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-prefroute"/></svg>四步上手 <span class="badge" id="onboardingBadge" aria-live="polite">0/4</span></h3>
+          <p class="desc">从一句话需求到可视化报告的完整演示链路，完成环节自动打勾并保存在本机浏览器（前缀 <code>zsx_onboarding_v1</code>）。</p>
+          <ol class="steps" id="onboardingSteps">
+            <li class="step onboarding-step" data-step="ask"><span class="s-dot num">1</span>
+              <div class="s-body"><b class="s-t">说出需求 <span class="step-state"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-check"/></svg>已完成</span></b><p>在底部对话栏用一句话描述「赶时间 / 带老人 / 优先直梯」，智能助手解析成结构化需求档案并直接给出路线。</p></div></li>
+            <li class="step onboarding-step" data-step="plan"><span class="s-dot num">2</span>
+              <div class="s-body"><b class="s-t">规划路线 <span class="step-state"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-check"/></svg>已完成</span></b><p>进入路线规划页选择引擎与偏好，或到枢纽导航页点选两格设定起终点，方案实时绘出。</p></div></li>
+            <li class="step onboarding-step" data-step="sim"><span class="s-dot num">3</span>
+              <div class="s-body"><b class="s-t">运行仿真 <span class="step-state"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-check"/></svg>已完成</span></b><p>RL 智能体页一键仿真多智能体引导通行，查看到达率、拥堵峰值与轨迹快照。</p></div></li>
+            <li class="step onboarding-step" data-step="reports"><span class="s-dot num">4</span>
+              <div class="s-body"><b class="s-t">生成报告 <span class="step-state"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-check"/></svg>已完成</span></b><p>分析报告页七类图表一键产出，结果输出到 data/outputs 并在画廊预览。</p></div></li>
           </ol>
         </div>
       </section>
 
       <!-- ================= 枢纽导航 ================= -->
       <section class="page" id="tab-navigation">
-        <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-gridmap"/></svg>枢纽网格</h3>
-          <p class="desc">依次点击两格设定起点与终点（蓝色→绿色），规划路径将实时绘制；橙/黄/绿/红格为楼梯/扶梯/直梯/拥挤设施。</p>
-          <div class="canvas-box map-stage">
-            <div class="map-toolbar">
-              <button class="map-btn" id="btnPlanParams"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sliders"/></svg> 规划参数</button>
-              <button class="map-btn" id="btnNavReload" title="重新加载导航图"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-pulse"/></svg> 重新加载</button>
-            </div>
-            <div class="map-row">
-              <canvas id="navCanvas" width="930" height="496" role="img" aria-label="枢纽网格示意图:阻断区域、楼梯扶梯直梯设施与地标分布"></canvas>
-              <div class="map-side" id="mapResultPanel">
-              <div class="map-side-head"><b>规划结果</b></div>
-              <div class="empty" id="navResultEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="16" y="16" width="64" height="64" rx="12"/><path class="draw d2" pathLength="100" d="M16 40h64M16 56h64" opacity=".3" stroke-width="2"/><path class="draw d2" pathLength="100" d="M40 16v64M56 16v64" opacity=".3" stroke-width="2"/><g class="acc"><path class="fade f2" d="M30 66c8-6 10-14 18-18s10-12 18-18" stroke-width="2.5" stroke-dasharray="1 7"/></g><circle class="draw d3" pathLength="100" cx="30" cy="66" r="5"/><g class="acc"><circle class="fade f3" cx="66" cy="30" r="5" fill="currentColor" stroke="none"/></g></svg></span>在地图上点两格，或点「规划参数」设定起终点。</div>
-              <div id="navResult" style="display:none">
-                <div class="kv">
-                  <span class="item">路径长度<b id="navLen">—</b></span>
-                  <span class="item">途经点<b id="navVia">—</b></span>
+        <div class="stage-grid">
+          <div class="stage-main">
+            <div class="card">
+              <div class="card-head-row">
+                <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-gridmap"/></svg>枢纽网格</h3>
+                <div class="map-toolbar">
+                  <button class="map-btn" id="btnNavReload" title="重新加载导航图"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-pulse"/></svg> 重新加载</button>
                 </div>
-                <details class="raw"><summary>查看完整路径坐标</summary><pre id="navRaw"></pre></details>
-              </div></div>
+              </div>
+              <p class="desc">依次点击两格设定起点与终点（青色=起点 / 绿色=终点），或在上方 OD 条直接指定；规划路径实时绘制。设施按「色 + 纹样」区分：直梯=琥珀实心、扶梯=琥珀斜纹、楼梯=深琥珀横纹、拥挤区=红点阵（图例见下方）。</p>
+              <div class="od-bar" id="navOdBar" role="group" aria-label="枢纽导航规划参数">
+                <div class="field"><label for="navStart">起点</label><select id="navStart"></select></div>
+                <div class="field"><label for="navGoal">终点</label><select id="navGoal"></select></div>
+                <div class="field od-via"><span class="field-label">途经地标（可多选）</span><div class="chips" id="viaChips"></div></div>
+                <button class="btn od-submit" id="btnNavPlan" type="button">规划路径</button>
+              </div>
+              <div class="canvas-box map-stage">
+                <canvas id="navCanvas" width="930" height="496" role="img" aria-label="枢纽网格示意图:阻断区域、楼梯扶梯直梯设施与地标分布"></canvas>
+              </div>
+              <div class="legend">
+                <span class="key"><span class="swatch sw-origin"></span>起点</span>
+                <span class="key"><span class="swatch sw-dest"></span>终点</span>
+                <span class="key"><span class="swatch sw-blocked"></span>阻挡区域</span>
+                <span class="key"><span class="swatch sw-stairs"></span>楼梯 · 深琥珀横纹</span>
+                <span class="key"><span class="swatch sw-escalator"></span>扶梯 · 琥珀斜纹</span>
+                <span class="key"><span class="swatch sw-elevator"></span>直梯 · 琥珀实心</span>
+                <span class="key"><span class="swatch sw-crowd"></span>拥挤区 · 红点阵</span>
+                <span class="key"><span class="swatch sw-landmark"></span>地标</span>
+                <span class="key"><span class="swatch sw-route"></span>规划路径</span>
+              </div>
             </div>
           </div>
-<div class="legend">
-            <span class="key"><span class="swatch" style="background:#22d3ee"></span>起点</span>
-            <span class="key"><span class="swatch" style="background:#34d399"></span>终点</span>
-            <span class="key"><span class="swatch" style="background:var(--canvas-blocked)"></span>阻挡区域</span>
-            <span class="key"><span class="swatch" style="background:rgba(249,115,22,.55)"></span>楼梯</span>
-            <span class="key"><span class="swatch" style="background:rgba(251,191,36,.5)"></span>扶梯</span>
-            <span class="key"><span class="swatch" style="background:rgba(52,211,153,.55)"></span>直梯</span>
-            <span class="key"><span class="swatch" style="background:rgba(248,113,113,.28)"></span>拥挤区</span>
-            <span class="key"><span class="swatch" style="background:#f59e0b"></span>地标</span>
-            <span class="key"><span class="swatch" style="background:#38bdf8"></span>规划路径</span>
-          </div>
-        </div>
-
-        <!-- 规划参数弹窗 -->
-        <div class="cmdk-mask hidden" id="plan-params-mask">
-          <div class="plan-params-panel">
-            <div class="plan-params-head">
-              <b><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sliders"/></svg> 规划参数</b>
-              <button class="icon-btn" id="btnPlanParamsClose" aria-label="关闭"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-close"/></svg></button>
+          <aside class="stage-rail map-side" id="mapResultPanel" aria-label="规划结果">
+            <div class="map-side-head"><b>规划结果</b></div>
+            <div class="empty" id="navResultEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="16" y="16" width="64" height="64" rx="12"/><path class="draw d2" pathLength="100" d="M16 40h64M16 56h64" opacity=".3" stroke-width="2"/><path class="draw d2" pathLength="100" d="M40 16v64M56 16v64" opacity=".3" stroke-width="2"/><g class="acc"><path class="fade f2" d="M30 66c8-6 10-14 18-18s10-12 18-18" stroke-width="2.5" stroke-dasharray="1 7"/></g><circle class="draw d3" pathLength="100" cx="30" cy="66" r="5"/><g class="acc"><circle class="fade f3" cx="66" cy="30" r="5" fill="currentColor" stroke="none"/></g></svg></span>在地图上点两格，或使用上方 OD 条设定起终点。</div>
+            <div id="navResult" style="display:none">
+              <ol class="stop-list nav-stops" id="navStops" aria-label="站序：起点到途经到终点"></ol>
+              <div class="kv">
+                <span class="item">路径长度<b id="navLen">—</b></span>
+                <span class="item">途经点<b id="navVia">—</b></span>
+              </div>
+              <details class="raw"><summary>查看完整路径坐标</summary><pre id="navRaw"></pre></details>
             </div>
-            <p class="muted">可直接输入中文地标（A口 / 主安检 / 地铁…），或点击地图网格选取。</p>
-            <div class="field"><label>起点</label><select id="navStart"></select></div>
-            <div class="field"><label>终点</label><select id="navGoal"></select></div>
-            <div class="field"><label>途经地标（可多选）</label>
-              <div class="chips" id="viaChips"></div>
-            </div>
-            <div class="row" style="margin-top:6px">
-              <button class="btn" id="btnNavPlan">规划路径</button>
-            </div>
-          </div>
+          </aside>
         </div>
       </section>
 
       <!-- ================= RL 智能体 ================= -->
       <section class="page" id="tab-rl">
-        <div class="grid-2">
-        <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-rl"/></svg>策略状态</h3>
-          <p class="desc">扫描训练产物并加载每个智能体最新 step 的 actor 权重；无权重时自动以启发式回退并如实标注。</p>
-          <div class="row" style="margin-bottom:14px">
-            <button class="btn" id="btnRLPolicy"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-download"/></svg>加载最新策略权重</button>
-            <button class="btn subtle" id="btnRLRefresh">⟳ 刷新状态</button>
-            <span class="badge" id="rlSourceBadge">—</span>
+        <div class="band reward-band" id="rlRewardBand">
+          <div class="band-head">
+            <div>
+              <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-chart"/></svg>训练奖励曲线</h3>
+              <p class="desc">来自 data 目录的评估奖励序列（多 seed 叠加）；点击图例可隔离单条曲线，悬停或聚焦画布查看读数。</p>
+            </div>
+            <div class="reward-summary" id="rewardSummary" aria-label="奖励摘要">
+              <div class="rs-item"><span class="rs-label">最新 reward</span><b class="num" id="rewardLatest">—</b></div>
+              <div class="rs-item"><span class="rs-label">最佳</span><b class="num" id="rewardBest">—</b></div>
+              <div class="rs-item"><span class="rs-label">样本步数</span><b class="num" id="rewardStep">—</b></div>
+            </div>
           </div>
-          <div class="empty" id="rlCkptEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="24" y="42" width="48" height="30" rx="7"/><path class="draw d2" pathLength="100" d="M24 52h48" opacity=".45" stroke-width="2"/><g class="acc"><path class="draw d2" pathLength="100" d="M48 18v18"/><path class="draw d3" pathLength="100" d="M40 29l8 8 8-8"/></g><path class="draw d4" pathLength="100" d="M42 64h12" opacity=".5" stroke-width="2"/></svg></span>model/ 目录暂无 actor 权重。<br />运行 <code>zhishuxing train</code> 后此处将展示检查点列表。</div>
-          <table class="table" id="rlCkptTable" style="display:none">
-            <thead><tr><th>Agent</th><th>算法</th><th>训练步数</th><th>权重文件</th></tr></thead>
-            <tbody id="rlCkptBody"></tbody>
-          </table>
+          <div class="canvas-box chart-box">
+            <canvas id="rewardCanvas" width="760" height="300" role="img" aria-label="MADDPG 训练奖励曲线,多条随机种子叠加"></canvas>
+            <span class="chart-latest-badge hidden" id="rewardLatestBadge" aria-hidden="true"></span>
+          </div>
+          <div class="legend" id="rewardLegend"></div>
+          <div class="chart-readout" id="rewardReadout">悬停或聚焦画布后按 ←/→ 查看读数</div>
+          <div class="row" style="margin-top:12px"><button class="btn subtle sm" id="btnRLRewards"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-refresh"/></svg>刷新曲线</button></div>
         </div>
+
+        <div class="grid-2">
           <div class="card">
-            <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-target"/></svg>策略推理测试</h3>
+            <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-rl"/></svg>策略状态</h3>
+            <p class="desc">扫描训练产物并加载每个智能体最新 step 的 actor 权重；无权重时自动以启发式回退并如实标注。</p>
+            <div class="row" style="margin-bottom:14px">
+              <button class="btn" id="btnRLPolicy"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-download"/></svg>加载最新策略权重</button>
+              <button class="btn subtle" id="btnRLRefresh"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-refresh"/></svg>刷新状态</button>
+              <span class="badge" id="rlSourceBadge">—</span>
+            </div>
+            <div class="empty" id="rlCkptEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="24" y="42" width="48" height="30" rx="7"/><path class="draw d2" pathLength="100" d="M24 52h48" opacity=".45" stroke-width="2"/><g class="acc"><path class="draw d2" pathLength="100" d="M48 18v18"/><path class="draw d3" pathLength="100" d="M40 29l8 8 8-8"/></g><path class="draw d4" pathLength="100" d="M42 64h12" opacity=".5" stroke-width="2"/></svg></span>model/ 目录暂无 actor 权重。<br />运行 <code>zhishuxing train</code> 后此处将展示检查点列表。</div>
+            <table class="table" id="rlCkptTable" style="display:none">
+              <thead><tr><th>Agent</th><th>算法</th><th>训练步数</th><th>权重文件</th></tr></thead>
+              <tbody id="rlCkptBody"></tbody>
+            </table>
+          </div>
+          <div class="card">
+            <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-target"/></svg>策略推理测试</h3>
             <p class="desc">观测向量 = [目标dx, dy, 速度vx, vy, 邻近行人dx, dy ×3]，动作 = [前进, 转向]。</p>
             <div class="field"><label>观测（JSON 二维数组）</label><textarea id="rlObs">[[0.5, 0.25, 1.0, 0.0, 0.2, 0.1, -0.3, 0.4, 0.0, -0.2]]</textarea></div>
             <button class="btn ghost" id="btnRLAct">推理（观测 → 动作）</button>
@@ -259,66 +280,96 @@
           </div>
         </div>
 
-          <div class="card">
-            <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-chart"/></svg>训练奖励曲线</h3>
-            <p class="desc">来自 data 目录的评估奖励序列（多 seed 叠加）。</p>
-            <div class="canvas-box"><canvas id="rewardCanvas" width="760" height="300" role="img" aria-label="MADDPG 训练奖励曲线,多条随机种子叠加"></canvas></div>
-            <div class="legend" id="rewardLegend"></div>
-            <div class="row" style="margin-top:12px"><button class="btn subtle sm" id="btnRLRewards">⟳ 刷新曲线</button></div>
-          </div>
-
-        <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sim"/></svg>引导仿真</h3>
+        <div class="card sim-card">
+          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-sim"/></svg>引导仿真</h3>
           <p class="desc">多智能体在枢纽网格内按当前策略引导通行：输出换乘时间、拥堵与轨迹快照。</p>
           <div class="field-row">
             <div class="field"><label>最大步数</label><input id="simSteps" type="number" value="240" min="10" max="1000" /></div>
             <div class="field"><label>每组智能体数</label><input id="simAgents" type="number" value="6" min="1" max="20" /></div>
             <div class="field"><label>随机种子</label><input id="simSeed" type="number" value="42" /></div>
-            <div class="field" style="align-self:flex-end"><button class="btn" id="btnRLSim"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sim"/></svg>运行仿真</button></div>
+            <div class="field" style="align-self:flex-end"><button class="btn" id="btnRLSim"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-sim"/></svg>运行仿真</button></div>
           </div>
           <div class="empty" id="simEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path class="draw" pathLength="100" d="M26 22v50h46"/><path class="draw d2" pathLength="100" d="M26 52h8M26 40h8M26 30h8" opacity=".3" stroke-width="2"/><g class="acc"><path class="draw d3" pathLength="100" d="M32 62c10-2 16-10 22-16s10-10 16-14" stroke-width="2.5"/></g><g class="acc"><circle class="fade f3" cx="70" cy="32" r="3.5" fill="currentColor" stroke="none"/></g></svg></span>点击「运行仿真」查看策略在枢纽中的实际表现。</div>
           <div id="simResult" style="display:none">
-            <div class="grid-4" style="margin-bottom:14px">
+            <div class="grid-4 kpi-band">
               <div class="kpi ok"><div class="kpi-label">到达率</div><div class="kpi-value" id="simArrive">—</div></div>
-              <div class="kpi"><div class="kpi-label">平均换乘步数</div><div class="kpi-value" id="simAvg">—</div><div class="kpi-foot">自由流基线 <span id="simBase">—</span></div></div>
+              <div class="kpi"><div class="kpi-label">平均换乘步数</div><div class="kpi-value" id="simAvg">—</div></div>
               <div class="kpi warn"><div class="kpi-label">拥堵峰值</div><div class="kpi-value" id="simCong">—</div></div>
               <div class="kpi"><div class="kpi-label">碰撞事件</div><div class="kpi-value" id="simColl">—</div></div>
             </div>
-            <div class="kv" style="margin-bottom:8px">
-              <span class="item">执行步数<b id="simExec">—</b></span>
-              <span class="item">策略来源<b id="simPolicy">—</b></span>
+            <div class="stage-grid sim-stage">
+              <figure class="output-frame paper-frame show" id="simImageFrame">
+                <img id="simImage" alt="引导仿真轨迹" loading="lazy" />
+                <figcaption>仿真轨迹与累计客流快照</figcaption>
+              </figure>
+              <aside class="stage-rail sim-meta">
+                <div class="kv">
+                  <span class="item">执行步数<b id="simExec">—</b></span>
+                  <span class="item">策略来源<b id="simPolicy">—</b></span>
+                </div>
+                <div class="freeflow-row"><span>自由流基线</span><b class="num" id="simBase">—</b><span>步</span></div>
+                <p class="muted">自由流基线为无拥堵条件下的理想通行步数，用于对照当前策略引导效果。</p>
+              </aside>
             </div>
-            <figure class="output-frame" id="simImageFrame">
-              <img id="simImage" alt="引导仿真轨迹" />
-              <figcaption>仿真轨迹与累计客流快照</figcaption>
-            </figure>
           </div>
         </div>
+
+        <details class="card experiment-fold" id="llmExperiment">
+          <summary><span class="exp-title"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-flask"/></svg>模型微调（实验区）</span><span class="muted">LoRA 配置模拟 · Loss / BLEU / ROUGE 指标曲线</span></summary>
+          <div class="exp-body">
+            <div class="field"><label>训练配置(JSON)</label><textarea id="llmTuneConfig">{"method":"LoRA","epochs":2,"lr":0.0002,"rank":16}</textarea></div>
+            <button class="btn sm ghost" id="btnLLMTune">执行微调接口</button>
+            <div id="llmTuneResult" style="margin-top:10px"></div>
+            <div class="field-row" style="margin-top:14px">
+              <div class="field"><label>Epochs</label><input id="ftEpochs" type="number" value="36" min="5" max="300" /></div>
+              <div class="field"><label>Seed</label><input id="ftSeed" type="number" value="42" /></div>
+            </div>
+            <button class="btn sm ghost" id="btnFT">生成指标报告</button>
+            <div id="ftEmpty" class="muted" style="margin-top:10px">生成后在此查看 Loss / BLEU / ROUGE 曲线。</div>
+            <div id="ftResult" style="display:none">
+              <div class="kv" style="margin:10px 0">
+                <span class="item">Loss<b id="ftLoss">—</b></span>
+                <span class="item">BLEU-4<b id="ftBleu">—</b></span>
+                <span class="item">ROUGE-1<b id="ftR1">—</b></span>
+                <span class="item">ROUGE-L<b id="ftRL">—</b></span>
+              </div>
+              <div class="canvas-box chart-box"><canvas id="ftLossCanvas" width="620" height="240" role="img" aria-label="模拟微调损失下降曲线"></canvas></div>
+              <div class="canvas-box chart-box" style="margin-top:10px"><canvas id="ftMetricCanvas" width="620" height="260" role="img" aria-label="模拟微调 BLEU 与 ROUGE 指标曲线"></canvas></div>
+              <div class="legend" id="ftLegend">
+                <button class="key legend-key" type="button" data-ft="loss" aria-pressed="false"><span class="swatch sw-loss"></span>Loss</button>
+                <button class="key legend-key" type="button" data-ft="bleu4" aria-pressed="false"><span class="swatch sw-bleu"></span>BLEU-4</button>
+                <button class="key legend-key" type="button" data-ft="rouge1" aria-pressed="false"><span class="swatch sw-rouge1"></span>ROUGE-1</button>
+                <button class="key legend-key" type="button" data-ft="rougeL" aria-pressed="false"><span class="swatch sw-rougeL"></span>ROUGE-L</button>
+              </div>
+              <div class="chart-readout" id="ftReadout">悬停或聚焦画布后按 ←/→ 查看读数</div>
+            </div>
+          </div>
+        </details>
       </section>
 
       <!-- ================= 客流面板 ================= -->
       <section class="page" id="tab-flow">
         <div class="grid-2">
         <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-users"/></svg>乘客群组</h3>
+          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-users"/></svg>乘客群组</h3>
           <p class="desc">默认三组场景（来自 configs/scenarios.json），可修改人数与释放时间后生成动态客流面板。</p>
           <table class="table">
             <thead><tr><th>群组</th><th>路径</th><th>释放时刻</th><th>人数</th></tr></thead>
             <tbody id="groupBody"></tbody>
           </table>
           <div class="row" style="margin-top:14px">
-            <button class="btn" id="btnPanel"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-flow"/></svg>生成可视化面板</button>
-            <button class="btn subtle" id="btnGroupReset">⟳ 恢复默认场景</button>
+            <button class="btn" id="btnPanel"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-flow"/></svg>生成可视化面板</button>
+            <button class="btn subtle" id="btnGroupReset"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-refresh"/></svg>恢复默认场景</button>
           </div>
         </div>
         <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-image"/></svg>输出面板</h3>
+          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-image"/></svg>输出面板</h3>
           <p class="desc">左：动态客流热力；右：各组引导路径。</p>
           <div class="empty" id="panelEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="18" y="20" width="60" height="44" rx="8"/><path class="draw d2" pathLength="100" d="M26 54l12-14 9 10 8-9 11 13" opacity=".8" stroke-width="2.5"/><g class="acc"><circle class="fade f2" cx="62" cy="31" r="4" fill="currentColor" stroke="none"/></g><rect class="draw d3" pathLength="100" x="24" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/><rect class="draw d4" pathLength="100" x="42" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/><rect class="draw d4" pathLength="100" x="60" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/></svg></span>生成后在此预览，并给出 LLM 引导文案。</div>
           <div id="panelResult" style="display:none">
             <div class="callout" id="panelGuidance" style="margin-bottom:14px"></div>
-            <figure class="output-frame show">
-              <img id="panelImage" alt="客流面板" />
+            <figure class="output-frame paper-frame show">
+              <img id="panelImage" alt="客流面板" loading="lazy" />
               <figcaption id="panelMeta"></figcaption>
             </figure>
           </div>
@@ -329,20 +380,22 @@
 
       <!-- ================= 路线规划 ================= -->
       <section class="page" id="tab-plan">
-        <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-plan"/></svg>真实路线规划</h3>
-          <p class="desc">高德引擎需配置 AMAP_REST_KEY 环境变量；枢纽引擎离线可用（偏好感知 A* + RL 引导仿真）。个性化需求可直接写进诉求或下方偏好。</p>
-          <div class="field"><label>出行诉求（自然语言）</label>
-            <input id="planQuestion" value="从深圳北站到宝安机场" placeholder="例如：从深圳北站A20出站口到五号线" />
+        <div class="card plan-form-card">
+          <div class="card-head-row">
+            <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-plan"/></svg>真实路线规划</h3>
+            <p class="desc">高德引擎需配置 AMAP_REST_KEY 环境变量；枢纽引擎离线可用（偏好感知 A* + RL 引导仿真）。</p>
           </div>
-          <div class="field-row">
-            <div class="field"><label>规划引擎</label>
+          <div class="od-combo">
+            <div class="field od-q"><label for="planQuestion">起终点 / 出行诉求</label>
+              <input id="planQuestion" value="从深圳北站到宝安机场" placeholder="例如：从深圳北站A20出站口到五号线" />
+            </div>
+            <div class="field od-engine"><label for="planEngine">规划引擎</label>
               <select id="planEngine">
                 <option value="amap">高德真实路线</option>
                 <option value="hub">枢纽内偏好规划 + RL</option>
               </select>
             </div>
-            <div class="field"><label>路线策略</label>
+            <div class="field od-strategy"><span class="field-label">路线策略</span>
               <div class="chips" id="strategyChips">
                 <button class="chip active" data-v="balanced">均衡</button>
                 <button class="chip" data-v="fast">时间优先</button>
@@ -350,86 +403,95 @@
                 <button class="chip" data-v="comfort">舒适优先</button>
               </div>
             </div>
+            <button class="btn od-submit" id="btnRealPlan">发起规划</button>
           </div>
-          <div class="chips" style="margin-bottom:16px">
-            <button class="chip" id="chipWalk" data-v="short">🚶 少步行</button>
-            <button class="chip" id="chipCrowd" data-v="avoid">🚫 避开拥堵</button>
-            <button class="chip" id="chipElevator" data-v="elevator">🛗 优先直梯</button>
-            <button class="chip" id="chipRestroom" data-v="restroom">🚻 途经卫生间</button>
+          <div class="chips plan-pref-chips">
+            <button class="chip" id="chipWalk" data-v="short"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-walk"/></svg>少步行</button>
+            <button class="chip" id="chipCrowd" data-v="avoid"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-crowd-off"/></svg>避开拥堵</button>
+            <button class="chip" id="chipElevator" data-v="elevator"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-elevator"/></svg>优先直梯</button>
+            <button class="chip" id="chipRestroom" data-v="restroom"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-restroom"/></svg>途经卫生间</button>
           </div>
-          <button class="btn" id="btnRealPlan">发起规划</button>
         </div>
 
-        <div class="card">
-          <div class="empty" id="planEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="14" y="28" width="68" height="40" rx="9"/><path class="fade f2" d="M50 28v40" stroke-dasharray="2 5" opacity=".45" stroke-width="2"/><circle class="draw d3" pathLength="100" cx="31" cy="48" r="3.5"/><g class="acc"><circle class="fade f3" cx="41" cy="48" r="3.5" fill="currentColor" stroke="none"/></g><path class="fade f2" d="M34.5 48h3" stroke-dasharray="1 3" opacity=".6" stroke-width="2"/><path class="draw d2" pathLength="100" d="M58 40h14" opacity=".55" stroke-width="2"/><path class="draw d3" pathLength="100" d="M58 48h10" opacity=".55" stroke-width="2"/><path class="draw d4" pathLength="100" d="M58 56h12" opacity=".55" stroke-width="2"/></svg></span>规划结果将在此展示：用时 / 费用 / 换乘 / 路线详情 / 出行提醒 / 需求档案。</div>
-        </div>
+        <div class="empty plan-empty" id="planEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="14" y="28" width="68" height="40" rx="9"/><path class="fade f2" d="M50 28v40" stroke-dasharray="2 5" opacity=".45" stroke-width="2"/><circle class="draw d3" pathLength="100" cx="31" cy="48" r="3.5"/><g class="acc"><circle class="fade f3" cx="41" cy="48" r="3.5" fill="currentColor" stroke="none"/></g><path class="fade f2" d="M34.5 48h3" stroke-dasharray="1 3" opacity=".6" stroke-width="2"/><path class="draw d2" pathLength="100" d="M58 40h14" opacity=".55" stroke-width="2"/><path class="draw d3" pathLength="100" d="M58 48h10" opacity=".55" stroke-width="2"/><path class="draw d4" pathLength="100" d="M58 56h12" opacity=".55" stroke-width="2"/></svg></span>规划结果将在此展示：用时 / 费用 / 换乘 / 站序时间线 / 出行提醒 / 需求档案。</div>
         <div id="planResult" style="display:none">
-          <div class="grid-4" style="margin-bottom:18px">
+          <div class="grid-4 kpi-band plan-kpis">
             <div class="kpi accent"><div class="kpi-label">预计用时</div><div class="kpi-value" id="planDur">—</div></div>
             <div class="kpi"><div class="kpi-label">预计费用</div><div class="kpi-value" id="planCost">—</div></div>
             <div class="kpi"><div class="kpi-label">换乘次数</div><div class="kpi-value" id="planSeg">—</div></div>
             <div class="kpi"><div class="kpi-label">引擎 / OD 来源</div><div class="kpi-value" id="planEngineUsed" style="font-size:16px">—</div></div>
           </div>
-          <div class="grid-2">
-            <div class="card">
-              <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-road"/></svg>路线详情</h3>
-              <p class="desc" id="planOD"></p>
-              <div class="chips" id="planProfileChips" style="display:none"></div>
-              <div class="canvas-box" id="planMapBox" style="display:none">
-                <div id="amapContainer"></div>
-                <canvas id="planCanvas" width="620" height="330" role="img" aria-label="规划路线在枢纽网格上的示意图"></canvas>
-                <div class="map-note" id="planMapNote"></div>
+          <div class="stage-grid">
+            <div class="stage-main">
+              <div class="card plan-stage-card">
+                <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-road"/></svg>路线详情</h3>
+                <p class="desc" id="planOD"></p>
+                <div class="chips" id="planProfileChips" style="display:none"></div>
+                <div class="canvas-box" id="planMapBox" style="display:none">
+                  <div id="amapContainer"></div>
+                  <canvas id="planCanvas" width="620" height="330" role="img" aria-label="规划路线在枢纽网格上的示意图"></canvas>
+                  <div class="map-note" id="planMapNote"></div>
+                </div>
+                <div id="chatRouteSlot"></div>
+                <details class="raw"><summary>查看原始规划数据</summary><pre id="planRaw"></pre></details>
               </div>
-              <ol class="list" id="planDetails" style="margin-top:12px"></ol>
             </div>
-            <div class="card">
-              <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-bulb"/></svg>出行提醒</h3>
-              <ul class="list" id="planTips"></ul>
-              <details class="raw"><summary>查看原始规划数据</summary><pre id="planRaw"></pre></details>
-            </div>
+            <aside class="stage-rail stage-rail-stack">
+              <div class="card plan-rail-card">
+                <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-gridmap"/></svg>站序时间线</h3>
+                <ol class="stop-list timeline" id="planDetails"></ol>
+              </div>
+              <div class="card plan-rail-card">
+                <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-bulb"/></svg>出行提醒</h3>
+                <ul class="list" id="planTips"></ul>
+              </div>
+              <div class="card plan-rail-card" id="planKbCard" style="display:none">
+                <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-book"/></svg>站内换乘经验引用</h3>
+                <ul class="list" id="planKbRefs"></ul>
+              </div>
+            </aside>
           </div>
         </div>
       </section>
 
       <!-- ================= 分析报告 ================= -->
       <section class="page" id="tab-reports">
-        <div class="grid-2">
-        <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-reports"/></svg>分析报告中心</h3>
-          <p class="desc">七类报告一键生成（固定种子，可复现）；完成后输出到 data/outputs 并在下方画廊预览。</p>
-          <div class="row">
-            <button class="btn" id="btnReportsAll"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sim"/></svg>运行全部报告</button>
-            <span class="badge" id="reportProgress"></span>
+        <div class="stage-grid reports-layout">
+          <div class="card reports-table-card">
+            <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-reports"/></svg>分析报告中心</h3>
+            <p class="desc">七类报告一键生成（固定种子，可复现）；完成后输出到 data/outputs 并在右侧画廊预览。</p>
+            <div class="row">
+              <button class="btn" id="btnReportsAll"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-sim"/></svg>运行全部报告</button>
+              <span class="badge" id="reportProgress"></span>
+            </div>
+            <table class="table" style="margin-top:14px">
+              <thead><tr><th>报告</th><th>说明</th><th>状态</th></tr></thead>
+              <tbody id="reportBody">
+                <tr data-r="reward_curve"><td>奖励曲线</td><td>MADDPG 评估奖励（平滑 + 归一化）</td><td class="rstate">待运行</td></tr>
+                <tr data-r="congestion_heatmap"><td>拥堵热力图</td><td>深圳北站 12 区域 × 17 时段 训练前后对比</td><td class="rstate">待运行</td></tr>
+                <tr data-r="transfer_time_distribution"><td>换乘时间分布</td><td>P50 / P90 / Max 随迭代收敛</td><td class="rstate">待运行</td></tr>
+                <tr data-r="security_queue_comparison"><td>安检排队对比</td><td>无引导 vs MADDPG 动态分流</td><td class="rstate">待运行</td></tr>
+                <tr data-r="transfer_efficiency_scenarios"><td>场景效率对比</td><td>高峰/平峰 × 普通/大件行李</td><td class="rstate">待运行</td></tr>
+                <tr data-r="finetune_metrics"><td>微调指标</td><td>Loss / BLEU / ROUGE 曲线</td><td class="rstate">待运行</td></tr>
+                <tr data-r="transfer_env_animation"><td>换乘动图</td><td>44 行人微观仿真 GIF</td><td class="rstate">待运行</td></tr>
+              </tbody>
+            </table>
           </div>
-          <table class="table" style="margin-top:14px">
-            <thead><tr><th>报告</th><th>说明</th><th>状态</th></tr></thead>
-            <tbody id="reportBody">
-              <tr data-r="reward_curve"><td>奖励曲线</td><td>MADDPG 评估奖励（平滑 + 归一化）</td><td class="rstate">待运行</td></tr>
-              <tr data-r="congestion_heatmap"><td>拥堵热力图</td><td>深圳北站 12 区域 × 17 时段 训练前后对比</td><td class="rstate">待运行</td></tr>
-              <tr data-r="transfer_time_distribution"><td>换乘时间分布</td><td>P50 / P90 / Max 随迭代收敛</td><td class="rstate">待运行</td></tr>
-              <tr data-r="security_queue_comparison"><td>安检排队对比</td><td>无引导 vs MADDPG 动态分流</td><td class="rstate">待运行</td></tr>
-              <tr data-r="transfer_efficiency_scenarios"><td>场景效率对比</td><td>高峰/平峰 × 普通/大件行李</td><td class="rstate">待运行</td></tr>
-              <tr data-r="finetune_metrics"><td>微调指标</td><td>Loss / BLEU / ROUGE 曲线</td><td class="rstate">待运行</td></tr>
-              <tr data-r="transfer_env_animation"><td>换乘动图</td><td>44 行人微观仿真 GIF</td><td class="rstate">待运行</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-image"/></svg>输出画廊</h3>
-          <p class="desc">运行后自动收录新产出图片。</p>
-          <div class="empty" id="galleryEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="18" y="20" width="60" height="44" rx="8"/><path class="draw d2" pathLength="100" d="M26 54l12-14 9 10 8-9 11 13" opacity=".8" stroke-width="2.5"/><g class="acc"><circle class="fade f2" cx="62" cy="31" r="4" fill="currentColor" stroke="none"/></g><rect class="draw d3" pathLength="100" x="24" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/><rect class="draw d4" pathLength="100" x="42" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/><rect class="draw d4" pathLength="100" x="60" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/></svg></span>暂无输出。点击「运行全部报告」生成。</div>
-          <div class="grid-2" id="gallery" style="display:none"></div>
-        </div>
-
+          <div class="card reports-gallery-card">
+            <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-image"/></svg>输出画廊</h3>
+            <p class="desc">运行后自动收录新产出图片；点击图片打开灯箱，支持前后对比分屏查看。</p>
+            <div class="empty" id="galleryEmpty"><span class="art" aria-hidden="true"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect class="draw" pathLength="100" x="18" y="20" width="60" height="44" rx="8"/><path class="draw d2" pathLength="100" d="M26 54l12-14 9 10 8-9 11 13" opacity=".8" stroke-width="2.5"/><g class="acc"><circle class="fade f2" cx="62" cy="31" r="4" fill="currentColor" stroke="none"/></g><rect class="draw d3" pathLength="100" x="24" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/><rect class="draw d4" pathLength="100" x="42" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/><rect class="draw d4" pathLength="100" x="60" y="70" width="14" height="10" rx="3" opacity=".5" stroke-width="2"/></svg></span>暂无输出。点击「运行全部报告」生成。</div>
+            <div class="gallery-grid" id="gallery" style="display:none"></div>
+          </div>
         </div>
       </section>
 
       <!-- ================= 设置（密钥配置） ================= -->
       <section class="page" id="tab-settings">
-        <div class="grid-2">
+        <div class="grid-2 settings-grid">
         <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-sliders"/></svg>密钥与降级状态</h3>
-          <p class="desc">直接写入服务端本地 <code>.env</code> 并热重载，保存后无需重启服务。当前值一律掩码显示（只给前 2 字符与长度）；输入框留空表示不修改该项，清除请用各项的「清除」按钮。</p>
+          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-sliders"/></svg>密钥与降级状态</h3>
+          <p class="desc">直接写入服务端本地 <code>.env</code> 并热重载，保存后无需重启服务（LLM 适配器随密钥即时切换/释放）。当前值一律掩码显示（只给前 2 个字符与长度）；输入框留空表示不修改，清空某项请点击右侧的<span class="nowrap">「清除」按钮</span>。</p>
           <div class="callout warn hidden" id="settingsWarn" style="margin-bottom:14px"></div>
           <div class="callout hidden" id="settingsReloadHint" style="margin-bottom:14px">
             <span>地图 JS 配置已写入并重载服务端；浏览器侧的底图参数随页面注入，重新载入页面即可生效（无需重启服务）。</span>
@@ -438,15 +500,15 @@
           <div id="settingsItems"><p class="muted">读取配置状态…</p></div>
           <div class="row" style="margin-top:6px">
             <button class="btn" id="btnSaveSettings">保存配置</button>
-            <button class="btn subtle" id="btnReloadSettings">⟳ 重新读取</button>
+            <button class="btn subtle" id="btnReloadSettings"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-refresh"/></svg>重新读取</button>
             <span class="badge" id="settingsBadge">—</span>
           </div>
           <p class="muted" id="settingsEnvFile" style="margin-top:12px"></p>
         </div>
         <div class="card">
-          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-pulse"/></svg>降级链路</h3>
+          <h3><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-pulse"/></svg>降级链路</h3>
           <p class="desc">未配置的项不会报错、不会白屏，只会按下面的兜底路径继续演示。</p>
-          <table class="table"><tbody id="settingsFallbackBody"></tbody></table>
+          <table class="table settings-fallback-table"><tbody id="settingsFallbackBody"></tbody></table>
         </div>
 
         </div>
@@ -454,29 +516,29 @@
     </main>
   </div>
 
-  <!-- ===== 智能换乘助手:页面底部 Dock(仿主流大模型对话形态) ===== -->
+  <!-- ===== 智能换乘助手:页面底部 Dock(收起态 = 命令条) ===== -->
   <div class="chat-dock" id="chatDock">
     <div class="chat-dock-body" id="chatDockBody" hidden>
       <div class="dock-resizer" id="dockResizer" title="拖动调整面板高度 · 双击恢复默认"></div>
       <div class="dock-head">
-        <span class="h-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-chat"/></svg></span>
+        <span class="h-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-chat"/></svg></span>
         <b>智能换乘助手</b>
         <span class="badge" id="ai-mode-chip">…</span>
         <span class="dock-head-actions">
-          <button class="btn subtle sm" id="btnChatReset" title="开启新会话">⟳ 新会话</button>
-          <button class="icon-btn" id="btnChatRedock" title="变成悬浮球" aria-label="变成悬浮球"><svg class="ic ic-pop" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-popout"/></svg><svg class="ic ic-pin" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-pin"/></svg></button>
-          <button class="icon-btn" id="btnChatCollapse" title="收回为悬浮泡" aria-label="收回为悬浮泡"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-close"/></svg></button>
+          <button class="btn subtle sm" id="btnChatReset" title="开启新会话"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-refresh"/></svg>新会话</button>
+          <button class="icon-btn" id="btnChatRedock" title="变成悬浮球" aria-label="变成悬浮球"><svg class="ic ic-pop" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-popout"/></svg><svg class="ic ic-pin" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-pin"/></svg></button>
+          <button class="icon-btn" id="btnChatCollapse" title="收回为悬浮泡" aria-label="收回为悬浮泡"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-close"/></svg></button>
         </span>
       </div>
       <div class="dock-body-inner">
         <div class="chat-box" id="chatMessages" aria-live="polite">
-          <div class="chat-msg assistant">您好,我是智枢星换乘助手。直接说出您的需求即可,例如:<b>「带老人行李多,优先直梯,去地铁前先上趟卫生间,从A口出发」</b>。</div>
+          <div class="chat-msg assistant">您好，我是智枢星换乘助手。直接说出您的需求即可，例如：<b>「带老人行李多，优先直梯，去地铁前先上趟卫生间，从 A 口出发」</b>。</div>
         </div>
         <div class="chips" id="chatExamples">
-          <button class="chip" data-q="带老人行李多,优先直梯,去地铁前先上趟卫生间,从A口出发">🧳 老人+行李+直梯+卫生间</button>
-          <button class="chip" data-q="我现在赶时间,从A口经主安检到高铁闸机,少走楼梯">⏱ 赶时间+少走楼梯</button>
-          <button class="chip" data-q="轮椅乘客从B口去公交站,怎么走方便?">♿ 轮椅无障碍</button>
-          <button class="chip" data-q="从深圳北站到宝安机场,赶时间">🚄 市际:深圳北→宝安机场</button>
+          <button class="chip" data-q="带老人行李多,优先直梯,去地铁前先上趟卫生间,从A口出发"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-luggage"/></svg>老人+行李+直梯+卫生间</button>
+          <button class="chip" data-q="我现在赶时间,从A口经主安检到高铁闸机,少走楼梯"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-clock"/></svg>赶时间+少走楼梯</button>
+          <button class="chip" data-q="轮椅乘客从B口去公交站,怎么走方便?"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-wheelchair"/></svg>轮椅无障碍</button>
+          <button class="chip" data-q="从深圳北站到宝安机场,赶时间"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-train"/></svg>市际:深圳北→宝安机场</button>
         </div>
         <div class="chat-profile-row" id="chatProfileRow" style="display:none">
           <span class="chat-profile-label">已理解需求</span>
@@ -487,90 +549,94 @@
     </div>
     <div class="chat-dock-bar">
       <button class="dock-fab" id="btnChatDockToggle" title="展开 / 收起智能换乘助手" aria-label="展开或收起智能换乘助手">
-        <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-chat"/></svg>
+        <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-chat"/></svg>
       </button>
-      <button class="dock-engine-btn" id="btnDockTools" title="对话引擎 · 模型微调(实验)" aria-label="打开对话引擎与模型微调面板">
-        <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-cpu"/></svg>
+      <button class="dock-engine-btn" id="btnDockTools" title="对话引擎状态与切换" aria-label="打开对话引擎面板">
+        <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-cpu"/></svg>
       </button>
       <input id="chatInput" placeholder="向智能换乘助手说出需求:赶时间、优先直梯、途经卫生间…" aria-label="换乘需求输入" />
+      <span class="badge dock-mode-badge" id="dockModeBadge" title="当前对话引擎模式">离线 Mock</span>
       <button class="btn" id="btnChatSend">发送</button>
+      <button class="dock-cmdk-hint" id="btnDockCmdk" type="button" title="打开命令面板 (Ctrl/⌘+K 或 /)" aria-label="打开命令面板">
+        <span class="kbd">⌘K</span><span class="kbd">/</span>
+      </button>
     </div>
   </div>
   </div>
-</div>
-
-<!-- ===== 活体动线(工作台):欢迎页盖住时不可见,进入工作台后显现 ===== -->
-<div class="hub-lines" aria-hidden="true">
-  <i style="offset-path:path('M -60 640 C 260 600, 380 300, 640 320 S 1120 480, 1580 380');animation-duration:17s;animation-delay:-5s"></i>
-  <i style="offset-path:path('M -60 240 C 240 280, 420 520, 700 560 S 1180 660, 1580 580');animation-duration:13s;animation-delay:-9s"></i>
-  <i style="offset-path:path('M 1580 200 C 1240 240, 1040 460, 760 500 S 260 560, -60 500');animation-duration:21s;animation-delay:-15s"></i>
 </div>
 
 <!-- ===== 命令面板 ===== -->
 <div class="cmdk-mask hidden" id="cmdk-mask">
-  <div class="cmdk">
-    <input id="cmdk-input" placeholder="搜索页面与命令…" aria-label="搜索页面与命令" />
-    <div class="cmdk-list" id="cmdk-list"></div>
+  <div class="cmdk" id="cmdk-dialog" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="cmdk-head">
+      <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-search"/></svg>
+      <input id="cmdk-input" role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-autocomplete="list" aria-activedescendant="" placeholder="搜索页面、命令与常用问法…" aria-label="搜索页面与命令" autocomplete="off" />
+      <button class="icon-btn cmdk-close" id="btnCmdkClose" type="button" aria-label="关闭命令面板"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-close"/></svg></button>
+    </div>
+    <div class="cmdk-list" id="cmdk-list" role="listbox" aria-label="命令与页面"></div>
+    <div class="cmdk-foot">
+      <span><span class="kbd">↑</span><span class="kbd">↓</span> 选择</span>
+      <span><span class="kbd">Enter</span> 执行</span>
+      <span><span class="kbd">Esc</span> 关闭</span>
+      <span>Alt+1..7 切视图</span>
+    </div>
   </div>
 </div>
 
-<!-- ===== 对话引擎 / 模型微调 面板 ===== -->
+<!-- ===== 对话引擎面板(仅状态与切换;模型微调实验区在 RL 视图) ===== -->
 <div class="llm-panel-mask hidden" id="llm-panel-mask">
-  <div class="llm-panel" role="dialog" aria-label="对话引擎与模型微调">
+  <div class="llm-panel" id="llmPanelDialog" role="dialog" aria-modal="true" aria-label="对话引擎面板">
     <div class="llm-panel-head">
-      <b><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-cpu"/></svg>对话引擎 · 模型微调(实验)</b>
-      <button class="icon-btn" id="btnLLMPanelClose" aria-label="关闭面板"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-close"/></svg></button>
+      <b><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-cpu"/></svg>对话引擎</b>
+      <button class="icon-btn" id="btnLLMPanelClose" aria-label="关闭面板"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-close"/></svg></button>
     </div>
     <div class="llm-panel-body">
-      <div class="dock-tools-grid">
-        <div class="dock-tool">
-          <h4><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-cpu"/></svg>对话引擎</h4>
-          <p class="muted">服务启动时密钥已配置即自动挂载真实 OpenAI 兼容模型;此处可手动重载、换模型或排查失败原因。</p>
-          <div class="chips"><button class="chip" id="chipReal">使用真实适配器(需密钥)</button></div>
-          <div class="field"><label>模型 ID</label><input id="llmModel" value="" placeholder="留空 = 服务器默认模型（SILICONFLOW_MODEL）" /></div>
-          <button class="btn sm" id="btnLLMLoad">加载模型</button>
-          <div id="llmLoadResult" style="margin-top:12px"></div>
-        </div>
-        <div class="dock-tool">
-          <h4><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-flask"/></svg>模型微调(实验)</h4>
-          <div class="field" style="margin-top:10px"><label>训练配置(JSON)</label><textarea id="llmTuneConfig">{"method":"LoRA","epochs":2,"lr":0.0002,"rank":16}</textarea></div>
-          <button class="btn sm ghost" id="btnLLMTune">执行微调接口</button>
-          <div id="llmTuneResult" style="margin-top:10px"></div>
-          <div class="field-row" style="margin-top:14px">
-            <div class="field"><label>Epochs</label><input id="ftEpochs" type="number" value="36" min="5" max="300" /></div>
-            <div class="field"><label>Seed</label><input id="ftSeed" type="number" value="42" /></div>
-          </div>
-          <button class="btn sm ghost" id="btnFT">生成指标报告</button>
-          <div id="ftEmpty" class="muted" style="margin-top:10px">生成后在此查看 Loss / BLEU / ROUGE 曲线。</div>
-          <div id="ftResult" style="display:none">
-            <div class="kv" style="margin:10px 0">
-              <span class="item">Loss<b id="ftLoss">—</b></span>
-              <span class="item">BLEU-4<b id="ftBleu">—</b></span>
-              <span class="item">ROUGE-1<b id="ftR1">—</b></span>
-              <span class="item">ROUGE-L<b id="ftRL">—</b></span>
-            </div>
-            <div class="canvas-box"><canvas id="ftLossCanvas" width="620" height="240" role="img" aria-label="模拟微调损失下降曲线"></canvas></div>
-            <div class="canvas-box" style="margin-top:10px"><canvas id="ftMetricCanvas" width="620" height="260" role="img" aria-label="模拟微调 BLEU 与 ROUGE 指标曲线"></canvas></div>
-            <div class="legend">
-              <span class="key"><span class="swatch" style="background:#f87171"></span>Loss</span>
-              <span class="key"><span class="swatch" style="background:#4f46e5"></span>BLEU-4</span>
-              <span class="key"><span class="swatch" style="background:#079455"></span>ROUGE-1</span>
-              <span class="key"><span class="swatch" style="background:#b54708"></span>ROUGE-L</span>
-            </div>
-          </div>
-        </div>
+      <div class="dock-tool">
+        <h4><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-cpu"/></svg>对话引擎</h4>
+        <p class="muted">服务启动时密钥已配置即自动挂载真实 OpenAI 兼容模型;此处可手动重载、换模型或排查失败原因。</p>
+        <p class="muted" id="llmEngineState">当前适配器：读取中…</p>
+        <div class="chips"><button class="chip" id="chipReal">使用真实适配器(需密钥)</button></div>
+        <div class="field"><label>模型 ID</label><input id="llmModel" value="" placeholder="留空 = 服务器默认模型（SILICONFLOW_MODEL）" /></div>
+        <button class="btn sm" id="btnLLMLoad">加载模型</button>
+        <div id="llmLoadResult" style="margin-top:12px"></div>
       </div>
     </div>
   </div>
 </div>
 
+<!-- ===== 报告图片灯箱(原生 dialog:模态焦点与 Escape 由浏览器兜底) ===== -->
+<dialog class="lightbox" id="reportLightbox" role="dialog" aria-modal="true" aria-label="报告图片查看器">
+  <div class="lightbox-inner">
+    <div class="lightbox-head">
+      <div class="lightbox-title" id="lightboxTitle"></div>
+      <button class="icon-btn" id="btnLightboxClose" type="button" aria-label="关闭查看器"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-close"/></svg></button>
+    </div>
+    <div class="lightbox-stage" id="lightboxStage">
+      <img id="lightboxImg" alt="" />
+      <div class="compare-stage hidden" id="lightboxCompare">
+        <div class="compare-pane compare-a" id="lightboxCompareA"></div>
+        <div class="compare-pane compare-b" id="lightboxCompareB"></div>
+        <span class="compare-tag compare-tag-a" id="lightboxCompareLabelA"></span>
+        <span class="compare-tag compare-tag-b" id="lightboxCompareLabelB"></span>
+        <div class="compare-divider" id="lightboxCompareDivider" role="slider" tabindex="0" aria-label="分屏对比位置" aria-valuemin="5" aria-valuemax="95" aria-valuenow="50"><span class="compare-handle" aria-hidden="true"></span></div>
+      </div>
+    </div>
+    <div class="lightbox-foot">
+      <button class="btn subtle sm" id="btnLightboxPrev" type="button">上一张</button>
+      <span class="muted num" id="lightboxCount"></span>
+      <button class="btn subtle sm" id="btnLightboxNext" type="button">下一张</button>
+      <button class="btn subtle sm" id="btnLightboxCompareToggle" type="button" aria-pressed="false">分屏对比</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- ===== 磁性吸附占位(拖动悬浮球/面板靠近底部时显示) ===== -->
 <div id="dock-drop-hint" class="hidden">
-  <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-chat"/></svg>
+  <svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-chat"/></svg>
   <span>松开吸附到底部对话板块</span>
 </div>
 
 <div id="toastHost" aria-live="polite"></div>
-<script src="/static/app.js?v=6.10"></script>
+<script src="/static/app.js?v=6.14"></script>
 </body>
 </html>

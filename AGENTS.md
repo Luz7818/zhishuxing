@@ -9,7 +9,7 @@
 - 定位：综合交通枢纽智慧换乘引导系统的演示工程：Python 包提供 CLI、Flask 控制台后端与移动端
   PWA 三个面，里面串着 MADDPG 强化学习、内置网格枢纽仿真、高德路线规划和一条 LLM 对话链路；
   所有在线依赖都配了离线降级，没有密钥没有 Unity 也能跑完整演示。
-- 核心功能：口语需求 → 结构化档案 → 偏好感知规划 → 经验引用 → 解释性引导；11 个 CLI 子命令、
+- 核心功能：口语需求 → 结构化档案 → 偏好感知规划 → 经验引用 → 解释性引导；12 个 CLI 子命令、
   7 类分析报告、Web 控制台与移动端 PWA。
 - 技术栈：Python ≥3.10（numpy/matplotlib/flask/waitress/requests，可选 torch/openai）+
   Unity 侧 UPM 本地包 + Docker 部署（复核：`python -c "import zhishuxing;print(zhishuxing.__version__)"`）。
@@ -102,16 +102,16 @@
 
 | 项 | 值 | 复核命令 |
 |---|---|---|
-| 测试 | `267 passed`（本机实测 20–60 s 之间浮动，受机器负载影响，别当判据） | `python -m pytest` |
-| 用例分布 | `267 tests collected` | `python -m pytest -o addopts="" --collect-only -q` |
+| 测试 | `446 passed`（本机实测 40–60 s 之间浮动，受机器负载影响，别当判据） | `python -m pytest` |
+| 用例分布 | `446 tests collected` | `python -m pytest -o addopts="" --collect-only -q` |
 | 静态检查 | `0 告警`，退出码 0 | `python -m pyflakes src/ scripts/ tests/` |
 | API 冒烟 | `Web smoke test passed.`，退出码 0 | `zhishuxing smoke` |
 | 配置体检 | 本机配好 3 项必需密钥 → 退出码 0；全新 clone 无 `.env` → 退出码 1 并列缺 3 项 | `zhishuxing doctor` |
 | 7 类报告 | 全部 `OK`，退出码 0 | `zhishuxing analyze --report all` |
-| HTTP 路由 | 27 个注册 / 26 条不同路径（仅 `/api/settings` 含 GET+POST） | `grep -c '@app.get(' src/zhishuxing/webapp/app.py` 与 `grep -c '@app.post(' src/zhishuxing/webapp/app.py`，两条之和应为 27 |
-| CLI 子命令 | 11 个 | `grep -cE 'add_parser\("[a-z-]+"' src/zhishuxing/cli.py` |
+| HTTP 路由 | 28 个注册 / 27 条不同路径（仅 `/api/settings` 含 GET+POST） | `grep -c '@app.get(' src/zhishuxing/webapp/app.py` 与 `grep -c '@app.post(' src/zhishuxing/webapp/app.py`，两条之和应为 28 |
+| CLI 子命令 | 12 个 | `grep -cE 'add_parser\("[a-z-]+"' src/zhishuxing/cli.py` |
 | CI | 定义在 `.github/workflows/ci.yml`：ubuntu-latest × Python `3.11` / `3.12`，装 `.[dev]` + CPU 版 torch，先 pyflakes 再 pytest（`MPLBACKEND=Agg`）。**这里不写"最近一次是哪个提交"**——分支每推一次它就变，写进文档同一次提交里就作废了；当前分支 HEAD 的徽章为 `passing`（复核见右）。本机没有 `gh`，但徽章与 Actions 接口对**公开仓都免认证**；要提交号与耗时再用 `/actions/runs`（匿名限 60 次/小时/IP，别拿它轮询） | `python -c "import urllib.request as u;b=u.urlopen(u.Request('https://github.com/Luz7818/zhishuxing/workflows/CI/badge.svg',headers={'User-Agent':'Mozilla/5.0'}),timeout=30).read().decode();print('passing' in b)"` 应为 `True`；步骤读 `.github/workflows/ci.yml` |
-| 版本 | `2.12.0` | `python -c "import zhishuxing;print(zhishuxing.__version__)"`，另一份在 `pyproject.toml` 的 `project.version`（2.11.1 发布漏改 pyproject 致两处短暂不一致，2.12.0 起收口一致） |
+| 版本 | `3.0.0` | `python -c "import zhishuxing;print(zhishuxing.__version__)"`，另一份在 `pyproject.toml` 的 `project.version`（2.11.1 发布漏改 pyproject 致两处短暂不一致，2.12.0 起收口一致；3.0.0 两处同值并已重装 editable 元数据） |
 | Python 要求 | `>=3.10`（CI 只跑 3.11/3.12） | `pyproject.toml` 的 `requires-python` |
 | 许可证 | Proprietary，全文在根目录 LICENSE（教学/科研内部使用，第三方需书面授权） | `git ls-files "*LICENSE*"` 恰好 1 行 |
 | 运行时依赖 | `numpy`、`matplotlib`、`flask`、`waitress`、`requests` | `pyproject.toml` 的 `dependencies` |
@@ -138,7 +138,7 @@
   边界（升级路径 Ed25519 见 TODO）；`scripts/make_license.py` 是厂商侧工具，别 COPY 进
   Docker 镜像或交付包。
 - **`zhishuxing train` 需要 mlagents_envs**（懒加载，未装时给安装指引）；PyPI 无 1.x 版本，
-  只能从 ml-agents 官方仓库 release/18 分支源码装（`rl/envs.py` 报错给完整命令）；
+  只能从 ml-agents 官方仓库 release_18_branch 分支源码装（`rl/envs.py` 报错给完整命令）；
   其余功能不受影响。本机曾有的 `third_party/` 镜像已于 2026-10-07 删除（代码零引用）。
 - **测试与 smoke 会写 `data/outputs/`**（未跟踪）；不要把某张图当基线提交进 `samples/`。
 - **对话会话已持久化**（2.3）：内存是第一读写层，SQLite 写穿到 `data/runs/sessions.db`，

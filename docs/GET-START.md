@@ -11,7 +11,7 @@
 | 操作系统 | Windows / Linux / macOS 均可（本手册的输出在 Windows + Python 3.12.0 上采集） | `python --version` |
 | Python | 3.10 以上；CI 只跑 3.11 与 3.12 | `python --version` |
 | 必需依赖 | `numpy`、`matplotlib`、`flask`、`waitress`、`requests` 这 5 个 | `python -c "import importlib.metadata as m;print(m.requires('zhishuxing'))"` 的前 5 项 |
-| 可选依赖 | `torch`（加载训练权重、跑 RL 测试）、`openai`（真实 LLM 适配器）、`tensorboard`（训练日志）、`pywebview`（桌面版窗口壳）、`pytest`（测试） | 见第 2 节的 extras |
+| 可选依赖 | `torch`（加载训练权重、跑 RL 测试）、`openai`（真实 LLM 适配器）、`tensorboard`（训练日志）、`pywebview`（桌面版窗口壳）、`pytest`（测试）、`Pillow`（品牌图标渲染与开发） | 见第 2 节的 extras |
 | 训练专用 | `mlagents_envs`，PyPI 上没有 1.x 版本，只能从源码装 | 缺失只影响 `zhishuxing train`，见第 6 节 |
 | 网络 | 不配密钥、不训练时**完全不需要**：全链路都有离线降级 | `zhishuxing doctor` 看当前降级项 |
 | 密钥 | 3 项必需（高德两把 Key + JS 安全密钥）+ 5 项可选，见第 5 节 | `zhishuxing doctor` |
@@ -31,7 +31,7 @@ pip install -e .
 预期输出的末行（重装时会先出现 `Uninstalling zhishuxing-<旧版本>`）：
 
 ```
-Successfully installed zhishuxing-2.12.0
+Successfully installed zhishuxing-3.0.0
 ```
 
 `-e` 是 editable（源码改了立刻生效，不用重装）。控制台脚本入口注册为 `zhishuxing`，
@@ -52,8 +52,8 @@ pip install -e .[desktop]  # pywebview，桌面版窗口壳（python packaging/b
 zhishuxing --help
 ```
 
-看到 11 个子命令即正常（`demo` `train` `analyze` `simulate` `animate` `serve` `smoke` `doctor`
-`kb-ingest` `license` `verify`，逐个的作用见第 4 节）。
+看到 12 个子命令即正常（`demo` `train` `analyze` `simulate` `animate` `serve` `smoke` `doctor`
+`kb-ingest` `hub-import` `license` `verify`，逐个的作用见第 4 节）。
 
 ## 3. 五分钟看一遍
 
@@ -63,7 +63,7 @@ zhishuxing --help
 zhishuxing doctor
 ```
 
-刚 clone 完、没有 `.env` 时输出长这样（末三行是关键）：
+刚 clone 完、没有 `.env` 时输出长这样（最后 5 行是关键）：
 
 ```
 智枢星 · 配置体检（密钥一律掩码，不输出明文）
@@ -137,9 +137,10 @@ RL 智能体、分析报告、设置(顶栏按钮可把侧栏收起为图标栏,
 | `GET /health` | 健康检查与已加载导航图 |
 | `GET /outputs/<path:filename>` | 取报告图、CSV、GIF |
 | `GET /mobile`、`GET /mobile/<path:filename>` | 同源提供 PWA 页面与资源（保证 SW scope 覆盖） |
-| `POST /api/navigation/load` | 按路径加载导航图 |
-| `POST /api/navigation/plan` | A\* 规划，支持必经地标 |
-| `GET /api/navigation/grid` | 完整网格：禁行格、地标、设施语义层与中文标签 |
+| `POST /api/navigation/load` | 按路径或 `hub` 加载导航图（切换当前激活枢纽） |
+| `POST /api/navigation/plan` | A\* 规划，支持必经地标与可选 `hub` |
+| `GET /api/navigation/grid` | 当前激活枢纽的完整网格：禁行格、地标、设施语义层与中文标签 |
+| `GET /api/hubs` | 公开枢纽注册表（id/名称/相对导航图/KB hub/描述/default） |
 | `GET /api/scenarios` | 3 组演示场景（坐标已解析） |
 | `POST /api/llm/load` | 加载 LLM 适配器（Mock / 真实；真实失败时注明 `real_adapter_error`） |
 | `POST /api/llm/fine_tune` | 微调接口，Mock 实现写元数据 JSON |
@@ -151,11 +152,11 @@ RL 智能体、分析报告、设置(顶栏按钮可把侧栏收起为图标栏,
 | `POST /api/rl/simulate` | 多智能体引导仿真 + 轨迹图 |
 | `POST /api/dashboard/run` | 客流热力 + 引导路径面板 |
 | `POST /api/features/run_existing` | 进程内跑完 7 类报告，逐报告返回状态 |
-| `POST /api/plan` | 路线规划：`engine=amap` 走高德，`engine=hub` 走枢纽内偏好 A\* + RL 仿真 |
-| `POST /api/chat` | 对话式换乘助手（需求档案、偏好规划、经验引用） |
+| `POST /api/plan` | 路线规划：`engine=amap` 走高德，`engine=hub` 走枢纽内偏好 A\* + RL 仿真；接受可选 `hub` 与 `prefs` |
+| `POST /api/chat` | 对话式换乘助手（需求档案、偏好规划、经验引用）；接受可选 `hub`（未知 400）与 `prefs`（`strategy/walk/crowd/note`） |
 | `POST /api/chat/reset` | 重置会话 |
 | `GET /api/settings` | 配置状态（值一律掩码，故对局域网只读开放） |
-| `POST /api/settings` | 保存并写回 `.env` + 热重载（仅限本机 loopback 请求） |
+| `POST /api/settings` | 保存并写回 `.env` + 热重载 + 将 `SILICONFLOW_*` 变化热同步到 LLM 适配器（响应带 `restart_required: []`；仅限本机 loopback 请求） |
 | `POST /api/admin/login` | 管理端登录（设置 `ADMIN_PASSWORD` 后启用）：返回会话令牌并下发 HttpOnly Cookie |
 | `POST /api/admin/logout` | 清除管理会话 Cookie |
 | `GET /admin/login` | 管理端登录页（独立静态页） |
@@ -209,20 +210,21 @@ zhishuxing analyze --report reward   # 只跑一类
 | `finetune` | LLM 微调指标 loss / BLEU-4 / ROUGE-1 / ROUGE-L | `finetune_metrics_simulated.png`、`.csv` |
 | `animation` | 枢纽换乘环境行人动图 | `transfer_env_demo.gif` |
 
-全部成功时的输出（每类一行 `[名字] OK -> 文件列表`）：
+全部成功时的输出（每类一行 `[名字] OK(来源:...) -> 文件列表`）：
 
 ```
-[reward] OK -> ['...\data\outputs\reward_curve.png']
-[heatmap] OK -> ['...shenzhen_north_congestion_heatmap.png', '...zone_improvement_ranking.png', '...peak_shaving_by_timeslot.png']
+[reward] OK(来源:合成(固定种子)) -> ['...\data\outputs\reward_curve.png']
+[heatmap] OK(来源:合成(固定种子)) -> ['...shenzhen_north_congestion_heatmap.png', '...zone_improvement_ranking.png', '...peak_shaving_by_timeslot.png']
 ...
-[animation] OK -> ['...transfer_env_demo.gif']
+[animation] OK(来源:合成(固定种子)) -> ['...transfer_env_demo.gif']
 ```
 
 退出码：7 类都成功是 0，有失败是 1（失败行会打成 `[名字] FAILED: <原因>`）。
 
 **这些数据默认是合成数据**,除 `reward` 之外。`reward` 读的是真实训练产物 `*_env_*.npy`:
 先看 `data/outputs/`,没有就回退 `data/samples/`(那里留了 3 个种子各一份的样本)。
-其余 6 类由 `analysis/synthetic.py` 按固定种子生成,改种子等于改图,别把它当实测结论引用。
+其余报告走固定种子合成/仿真：heatmap、transfer、queue、efficiency、finetune 由 `analysis/synthetic.py`
+生成，animation 由 `core/animation.py` 的行人仿真渲染 GIF（`seed=42`）；改种子等于改图,别把它当实测结论引用。
 
 **2.2.0 起可接真实数据**:把 CSV 按 [data/real/README.md](../data/real/README.md) 的约定放进
 `data/real/` 后重跑同一命令,`heatmap`/`transfer`/`efficiency` 自动改用真实文件,输出行与图题
@@ -262,21 +264,21 @@ cp .env.example .env
    例外是在控制台「设置」视图里保存过的项——那会以 `.env` 为准强制刷新。
    所以某把密钥只存在于 shell/systemd 而不在 `.env` 里时，**别在设置页把它清空**：
    清空会写 `KEY=` 并立即生效，等效于抹掉这把密钥。
-3. **改完怎么生效**：设置页保存即热重载；手工编辑 `.env` 要重启服务。
+3. **改完怎么生效**：设置页保存即热重载并同步 LLM 适配器（清空密钥立刻切回 Mock 并关闭旧客户端）；手工编辑 `.env` 要重启服务。
 
 高德的两把 Key 要**分别创建**：同一个应用下加两个 Key，服务平台分别选「Web服务」和
 「Web端(JS API)」，两者不通用。个人开发者免费配额有限，规划一次行程会打
 2 次地理编码 + 1 次公交换乘。
 
 不想碰文件也可以：起服务后在控制台「设置」视图，或移动端 PWA 的「系统设置 → 服务与密钥」里填。
-写接口只接受本机请求，生产模式监听非本机地址时默认整个关闭（`AGENTS.md` 的「关键约定」写了这五道闸）。
+写接口只接受本机请求，生产模式监听非本机地址时默认整个关闭（[docs/ARCHITECTURE.md](ARCHITECTURE.md) 的「关键约定」写了这五道闸）。
 
 ## 6. 跑 RL 训练
 
 ```bash
 pip install -e .[train]
-git clone https://github.com/Unity-Technologies/ml-agents   # 切到 release/18 分支
-pip install ./ml-agents/release_18/ml-agents-envs
+git clone -b release_18_branch --depth 1 https://github.com/Unity-Technologies/ml-agents
+pip install ./ml-agents/ml-agents-envs
 zhishuxing train --mlagents_file "D:\Builds\HubTransfer\HubTransfer.exe" --behavior_name HubAgent --episode_limit 200 --max_train_steps 500000 --evaluate_freq 5000
 ```
 
@@ -290,15 +292,17 @@ zhishuxing train --mlagents_file "D:\Builds\HubTransfer\HubTransfer.exe" --behav
 
 ### 没有 Unity 时会怎样
 
-`zhishuxing train` 直接失败，报错发生在导入环境封装的那一行：
+`zhishuxing train` 直接失败，报错发生在 `Env()` 构造时 `rl/envs.py` 的 `_mlagents_imports()` 里：
 
 ```
-File "...\src\zhishuxing\rl\envs.py", line 12, in <module>
-    from mlagents_envs.base_env import ActionTuple
-ModuleNotFoundError: No module named 'mlagents_envs'
+ModuleNotFoundError: 未安装 mlagents_envs:训练功能需要源码安装 ——
+  git clone https://github.com/Unity-Technologies/ml-agents (release/18 分支)
+  pip install ./ml-agents/release_18/ml-agents-envs
+(或参考 unity/README.md 的接入说明;没有 Unity 环境时训练功能不可用,其余功能不受影响)
 ```
 
-退出码 1。这不是配置错误：PyPI 上没有 `mlagents-envs` 的 1.x 版本，只能从源码装。
+退出码 1；`import zhishuxing.rl.envs` 本身仍可成功（懒加载，不阻断其余功能）。这不是配置错误：PyPI 上没有 `mlagents-envs` 的 1.x 版本，只能从源码装。
+（上面代码块是 `rl/envs.py` 报错原文；上游实际分支是 `release_18_branch`、包目录在仓库根 `ml-agents-envs/`，按本节命令装即可。）
 装完还需要一个训练场景（Behavior 名 `HubAgent`、连续动作 2 维）。
 
 ### 不训练也能把 RL 这条链路演示完
@@ -329,7 +333,7 @@ zhishuxing simulate --max_steps 120 --agents_per_group 3
 扫不到就在状态里注明「启发式回退」和原因。奖励曲线（`zhishuxing analyze --report reward`）
 读 `data/samples/` 里那 3 个样本 npy 就能出图。
 
-`rl/` 的 6 个测试用例需要 torch，没装时是 skip 不是 fail。
+`tests/test_rl_runtime.py` 的 9 个用例和 `tests/test_api.py` 的 1 个 RL 加载用例需要 torch，没装时是 skip 不是 fail。
 
 ## 7. 知识库入库与移动端 PWA
 
@@ -368,6 +372,17 @@ zhishuxing kb-ingest --src data/transfer_kb/shenzhen_north --hub shenzhen_north 
 输出语料默认就是
 `data/transfer_kb/corpus.jsonl`（`--out` 可改），不需要改代码。
 
+新枢纽的导航图用交换 JSON 导入并注册（schema 与校验细节见 `core/hub_import.py` 与
+`docs/ARCHITECTURE.md`）：
+
+```bash
+zhishuxing hub-import --source <交换JSON> --hub <id> --name <名称> --out configs/hub_<id>.json --register --preview
+```
+
+随后 `zhishuxing kb-ingest --hub <id>` 写入该枢纽语料；`GET /api/hubs` 可查看注册项，`/api/chat`、
+`/api/plan`、`/api/navigation/load`、`/api/navigation/plan` 传可选 `hub` 参数即可走对应枢纽（不传走
+当前激活/默认枢纽）。
+
 ### 7.2 移动端 PWA
 
 服务起来之后访问 `http://127.0.0.1:7860/mobile`。它与控制台同源，所以不用管 CORS，
@@ -396,7 +411,7 @@ ServiceWorker 的 scope 也正好覆盖页面。
 | 设置了页把某项清空后在线能力突然没了 | 清空写入 `KEY=` 并热重载，等效抹掉该进程内这把密钥 | 重新填值，或从 `.env.bak`（每次写入前的备份）恢复后重启 |
 | `高德地图初始化失败`，页面回退成折线 | 填了 `AMAP_JS_KEY` 但没填 `AMAP_SECURITY_CODE` | 两个必须成对，且服务平台类型要选对（Web端 JS API） |
 | `/api/plan` 返回 400 `未配置 AMAP_REST_KEY 环境变量，无法使用真实路线规划。` | `engine=amap` 需要 Web 服务 Key | 配 `AMAP_REST_KEY`，或改用 `engine=hub`（内置枢纽引擎，离线可用） |
-| `ModuleNotFoundError: No module named 'mlagents_envs'`（跑 `train` 时） | PyPI 无 1.x 版本 | 从源码装：clone ml-agents 官方仓库切 release/18 分支，`pip install ./ml-agents/release_18/ml-agents-envs` |
+| `ModuleNotFoundError: 未安装 mlagents_envs:训练功能需要源码安装`（跑 `train` 时） | PyPI 无 1.x 版本 | 从源码装：`git clone -b release_18_branch --depth 1 https://github.com/Unity-Technologies/ml-agents` 后 `pip install ./ml-agents/ml-agents-envs` |
 | `zhishuxing analyze --report reward` 报 `未找到 *_env_*.npy 奖励文件` | `data/outputs/` 与 `data/samples/` 里都没有奖励数组 | 正常 clone 时应能回退到 `samples/` 的 3 个样本；被删了就从备份或重跑训练取回 |
 | `[reward] FAILED`、`[animation] FAILED` 之类出现在 analyze 输出里 | 单个报告异常被吞住继续跑，退出码最后统一给 1 | 看该行括号里的原因；多数是 `data/outputs/` 目录权限或 matplotlib 字体问题 |
 | 打开 `/mobile` 返回 404 | 设了 `ZHISHUXING_WORKSPACE` 指向别的目录，那边没有 `web/mobile/` | 回仓库根起服务，或把 `web/` 一并拷过去 |
@@ -427,5 +442,5 @@ ServiceWorker 的 scope 也正好覆盖页面。
 
 ---
 
-改完之后要跑什么，见 [AGENTS.md](../AGENTS.md) 的「改动后的验证」；
+改完之后要跑什么，见 [docs/TESTING.md](TESTING.md) 的「改动后的验证」；
 各目录各管哪一段，见该目录下的 `README.md`。

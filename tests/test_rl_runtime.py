@@ -92,3 +92,63 @@ def test_render_reward_curve(runtime, tmp_path):
     result = runtime.render_reward_curve(str(tmp_path / "curve.png"))
     assert result["series_count"] >= 1
     assert Path(result["image"]).exists()
+
+
+# -------------------------------------------------------- 策略加载加固(3.0.0 后端加固)
+
+
+def _save_actor_checkpoint(base_dir, agent_id=0):
+    ckpt_dir = base_dir / "integrated_hub_transfer"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    args = SimpleNamespace(
+        obs_dim_n=[10],
+        action_dim_n=[2],
+        hidden_dim=32,
+        max_action=1.0,
+        use_orthogonal_init=False,
+    )
+    path = ckpt_dir / f"MADDPG_actor_number_1_step_10k_agent_{agent_id}.pth"
+    torch.save(Actor(args, 0).state_dict(), path)
+    return path
+
+
+def test_load_policy_passes_weights_only_and_map_location(runtime, tmp_path, monkeypatch):
+    _save_actor_checkpoint(tmp_path)
+    captured = {}
+    original_load = torch.load
+
+    def spy_load(*args, **kwargs):
+        captured.update(kwargs)
+        return original_load(*args, **kwargs)
+
+    monkeypatch.setattr(torch, "load", spy_load)
+    status = runtime.load_policy(str(tmp_path))
+    assert status["policy_loaded"] is True
+    assert captured.get("weights_only") is True
+    assert captured.get("map_location") == "cpu"
+
+
+def test_load_policy_error_summary_hides_raw_exception(runtime, tmp_path, monkeypatch):
+    _save_actor_checkpoint(tmp_path)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("RAW-TORCH-SECRET-detail")
+
+    monkeypatch.setattr(torch, "load", boom)
+    status = runtime.load_policy(str(tmp_path))
+    assert status["policy_loaded"] is False
+    assert status["policy_source"] == "启发式回退"
+    assert "RAW-TORCH-SECRET-detail" not in status["load_error"]
+    assert "agent_0" in status["load_error"]
+
+
+def test_load_policy_rejects_checkpoint_dir_outside_model_dir(runtime, tmp_path_factory):
+    outside = tmp_path_factory.mktemp("outside-model")
+    before = runtime.get_status()["model_dir"]
+    with pytest.raises(ValueError):
+        runtime.load_policy(str(outside))
+    with pytest.raises(ValueError):
+        runtime.load_policy("../outside-model")
+    status = runtime.get_status()
+    assert status["model_dir"] == before
+    assert status["model_dir"] == str(runtime.model_dir)

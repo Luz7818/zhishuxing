@@ -30,6 +30,31 @@ WALK_MAP = {
     "long": None,
 }
 
+# 上游调用失败的固定文案:领域异常与对外响应只带这些文本,绝不携带 URL/query/params/密钥。
+AMAP_GEOCODE_ERROR = "高德地理编码服务暂时不可用，请稍后重试。"
+AMAP_TRANSIT_ERROR = "高德公交换乘服务暂时不可用，请稍后重试。"
+
+# 日志脱敏:query 串、key/token 参数值与 sk- 形态密钥一律替换,上游异常原文不进日志
+_QUERY_STRING_RE = re.compile(r"\?[^ \t\r\n'\")\]]*")
+_SENSITIVE_PARAM_RE = re.compile(
+    r"(?i)(['\"]?(?:key|api_key|apikey|token|secret|password|security_code)['\"]?\s*[:=]\s*)"
+    r"['\"]?[^&,'\"\s)\]}]+['\"]?"
+)
+_SECRET_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{6,}\b")
+
+
+class AmapRequestError(ValueError):
+    """高德接口调用的领域异常:固定文案,不携带 requests 异常里的 URL/query/params。"""
+
+
+def sanitize_error_text(text: Any) -> str:
+    """日志记录前的统一脱敏:去掉 query 串与 key/token 参数值,避免密钥回显。"""
+    cleaned = str(text or "")
+    cleaned = _QUERY_STRING_RE.sub("?***", cleaned)
+    cleaned = _SENSITIVE_PARAM_RE.sub(r"\1***", cleaned)
+    cleaned = _SECRET_TOKEN_RE.sub("sk-***", cleaned)
+    return cleaned
+
 
 def extract_od_locally(question: str) -> Dict[str, str]:
     """正则兜底 OD 提取（LLM 不可用时）。支持"从X到Y / 从X出发…去Y / 去Y"等口语结构。"""
@@ -81,18 +106,24 @@ def call_llm_extract_od(
     model: str,
     base_url: Optional[str] = None,
 ) -> Dict[str, str]:
-    """OpenAI 兼容聊天模型提取起点/终点/城市；失败回退本地正则。
+    """OpenAI 兼容聊天模型提取起点/终点/城市；失败或空结果回退本地正则。
+
+    客户端走共享工厂 llm.adapters.build_openai_client：读取 cfg.siliconflow_config()
+    的 SILICONFLOW_TIMEOUT、httpx trust_env=False(忽略系统代理)、有界重试，
+    并在结束时显式 close() 释放连接池。LLM 返回的 origin_text/destination_text
+    为空或非字符串时按失败回退 extract_od_locally，并标 _source="regex"。
 
     返回值多带一个 "_source" 键（"llm" / "regex"），标记提取的真实来源——
     LLM 静默回退正则时调用方必须如实上报 od_source，不得继续标 "llm"。
     """
+    from ..llm.adapters import build_openai_client
+
     try:
-        from openai import OpenAI
+        client, http_client, _timeout = build_openai_client(api_key, base_url or None)
     except Exception:
         return {**extract_od_locally(question), "_source": "regex"}
 
     try:
-        client = OpenAI(api_key=api_key, base_url=base_url or None)
         system_prompt = (
             "从用户的问题中提取起点、终点和可选的城市。返回JSON格式，键为origin_text, destination_text, city（city可为空）。"
             "起点和终点应该是地点名称，如火车站、机场等。城市是地点所在的城市，如果未指定则为空。"
@@ -110,22 +141,53 @@ def call_llm_extract_od(
         )
         content = completion.choices[0].message.content
         data = json.loads(content)
+        if not isinstance(data, dict):
+            raise ValueError("OD 提取结果应为 JSON 对象")
+        origin_text = data.get("origin_text")
+        destination_text = data.get("destination_text")
+        city = data.get("city", "")
+        if (
+            not isinstance(origin_text, str)
+            or not origin_text.strip()
+            or not isinstance(destination_text, str)
+            or not destination_text.strip()
+        ):
+            return {**extract_od_locally(question), "_source": "regex"}
+        if not isinstance(city, str):
+            city = ""
         return {
-            "origin_text": data.get("origin_text", ""),
-            "destination_text": data.get("destination_text", ""),
-            "city": data.get("city", ""),
+            "origin_text": origin_text.strip(),
+            "destination_text": destination_text.strip(),
+            "city": city.strip(),
             "_source": "llm",
         }
     except Exception:
         return {**extract_od_locally(question), "_source": "regex"}
+    finally:
+        for resource in (client, http_client):
+            close = getattr(resource, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
 
 
 def geocode(address: str, amap_key: str, timeout: float = 10.0) -> Optional[Tuple[float, float, str]]:
     url = "https://restapi.amap.com/v3/geocode/geo"
     params = {"address": address, "key": amap_key}
-    resp = requests.get(url, params=params, timeout=timeout)
-    payload = resp.json()
-    if payload.get("status") != "1" or not payload.get("geocodes"):
+    try:
+        resp = requests.get(url, params=params, timeout=timeout)
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as exc:
+        # requests 异常串会带完整 URL 与 query(含 key=...),只记脱敏日志并抛固定文案
+        print(f"[amap] 地理编码请求失败:{type(exc).__name__}: {sanitize_error_text(exc)}")
+        raise AmapRequestError(AMAP_GEOCODE_ERROR) from None
+    except ValueError as exc:  # 响应不是合法 JSON
+        print(f"[amap] 地理编码响应解析失败:{type(exc).__name__}")
+        raise AmapRequestError(AMAP_GEOCODE_ERROR) from None
+    if not isinstance(payload, dict) or payload.get("status") != "1" or not payload.get("geocodes"):
         return None
     geocode0 = payload["geocodes"][0]
     location = geocode0.get("location", "")
@@ -133,7 +195,10 @@ def geocode(address: str, amap_key: str, timeout: float = 10.0) -> Optional[Tupl
         return None
     lng_str, lat_str = location.split(",", 1)
     city = geocode0.get("city", "")
-    return float(lng_str), float(lat_str), city
+    try:
+        return float(lng_str), float(lat_str), city
+    except (TypeError, ValueError):
+        return None
 
 
 def transit_route(
@@ -155,9 +220,17 @@ def transit_route(
         "nightflag": 0,
         "show_fields": "polyline",
     }
-    resp = requests.get(url, params=params, timeout=timeout)
-    payload = resp.json()
-    if payload.get("status") != "1":
+    try:
+        resp = requests.get(url, params=params, timeout=timeout)
+        resp.raise_for_status()
+        payload = resp.json()
+    except requests.RequestException as exc:
+        print(f"[amap] 公交换乘请求失败:{type(exc).__name__}: {sanitize_error_text(exc)}")
+        raise AmapRequestError(AMAP_TRANSIT_ERROR) from None
+    except ValueError as exc:
+        print(f"[amap] 公交换乘响应解析失败:{type(exc).__name__}")
+        raise AmapRequestError(AMAP_TRANSIT_ERROR) from None
+    if not isinstance(payload, dict) or payload.get("status") != "1":
         return None
     routes = payload.get("route", {}).get("transits", [])
     if not routes:

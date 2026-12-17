@@ -25,6 +25,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
@@ -1083,6 +1085,136 @@ def test_offline_demo_promise_holds_in_process_with_scrubbed_environment(bare_wo
         assert "AMAP_REST_KEY" in failing.get_json()["error"]
 
         assert settings_store.read_state()["env_file_exists"] is False
+
+
+# ---------------------------------------------------------------- 11b. 热同步 / 并发安全 / 生命周期(3.0.0 后端加固)
+
+
+def test_post_settings_hot_swaps_llm_adapter_and_clears(api_client: FlaskClient):
+    """保存 SILICONFLOW_API_KEY 即重建真实适配器;清空即回 Mock 且旧适配器 close()。"""
+    pytest.importorskip("openai", reason="真实适配器构造依赖 openai 可选依赖")
+    from zhishuxing.llm.adapters import SiliconFlowLLMAdapter
+
+    svc = api_client.application.extensions["service"]
+    key = "sk-fake-settings-sync-1234567890"
+    try:
+        resp = api_client.post("/api/settings", json={"SILICONFLOW_API_KEY": key})
+        assert resp.status_code == 200
+        data = resp.get_json()["data"]
+        adapter = svc.system.llm
+        assert isinstance(adapter, SiliconFlowLLMAdapter)
+        assert adapter.mock is False
+        assert adapter.api_key == key
+        assert data["state"]["capabilities"]["llm_real"] is True
+        get_state = api_client.get("/api/settings").get_json()["data"]
+        assert get_state["capabilities"]["llm_real"] is True
+        assert get_state["restart_required"] == []
+        assert_no_plaintext(resp.get_data(as_text=True), key)
+
+        closed = {"n": 0}
+        original_close = adapter.close
+
+        def tracked_close():
+            closed["n"] += 1
+            original_close()
+
+        adapter.close = tracked_close
+        cleared = api_client.post("/api/settings", json={"SILICONFLOW_API_KEY": ""})
+        assert cleared.status_code == 200
+        assert isinstance(svc.system.llm, MockLLMAdapter)
+        assert svc.system.llm.mock is True
+        assert closed["n"] == 1
+        cleared_state = cleared.get_json()["data"]["state"]
+        assert cleared_state["capabilities"]["llm_real"] is False
+        assert api_client.get("/api/settings").get_json()["data"]["capabilities"]["llm_real"] is False
+    finally:
+        svc.close()
+
+
+def test_post_settings_llm_build_failure_falls_back_to_mock(
+    api_client: FlaskClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from zhishuxing.webapp import service as service_module
+
+    svc = api_client.application.extensions["service"]
+
+    def boom(self, model_id="", model_path=None):
+        raise RuntimeError("模拟适配器构造失败")
+
+    monkeypatch.setattr(service_module.SiliconFlowLLMAdapter, "load_model", boom)
+    resp = api_client.post("/api/settings", json={"SILICONFLOW_API_KEY": "sk-fake-build-fail-123456"})
+    assert resp.status_code == 200
+    assert isinstance(svc.system.llm, MockLLMAdapter)
+    state = resp.get_json()["data"]["state"]
+    assert state["capabilities"]["llm_real"] is False  # 反映实际适配器而非仅环境变量
+    assert api_client.get("/api/settings").get_json()["data"]["capabilities"]["llm_real"] is False
+    out = capsys.readouterr().out
+    assert "回退 Mock" in out and "模拟适配器构造失败" in out
+    svc.close()
+
+
+def test_save_settings_invokes_on_saved_callback(bare_workspace: Path):
+    calls = []
+
+    def on_saved(updates):
+        calls.append(dict(updates))
+
+    result = settings_store.save_settings({"AMAP_TIMEOUT": "12"}, on_saved=on_saved)
+    assert calls == [{"AMAP_TIMEOUT": "12"}]
+    assert result["state"]["restart_required"] == []
+
+
+def test_concurrent_save_settings_does_not_lose_updates(
+    bare_workspace: Path, monkeypatch: pytest.MonkeyPatch
+):
+    env_file = bare_workspace / ".env"
+    env_file.write_text("AMAP_REST_KEY=old\n", encoding="utf-8")
+    real_merge = settings_store._merge_env_text
+
+    def slow_merge(text, updates):
+        time.sleep(0.05)  # 拉宽读-改-写窗口:无锁实现会在此交错丢更新
+        return real_merge(text, updates)
+
+    monkeypatch.setattr(settings_store, "_merge_env_text", slow_merge)
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def worker(payload):
+        try:
+            barrier.wait(timeout=10)
+            settings_store.save_settings(payload)
+        except Exception as exc:  # 线程内异常收集后主线程断言
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=({"AMAP_REST_KEY": "keyA0"},)),
+        threading.Thread(target=worker, args=({"AMAP_TIMEOUT": "15"},)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=15)
+    assert not errors
+    parsed = cfg.parse_env_text(env_file.read_text(encoding="utf-8"))
+    assert parsed["AMAP_REST_KEY"] == "keyA0"
+    assert parsed["AMAP_TIMEOUT"] == "15"
+    assert [p.name for p in bare_workspace.iterdir() if ".tmp-" in p.name] == []
+
+
+def test_write_settings_cleans_temp_file_when_replace_fails(
+    bare_workspace: Path, monkeypatch: pytest.MonkeyPatch
+):
+    env_file = bare_workspace / ".env"
+    env_file.write_text("AMAP_REST_KEY=old\n", encoding="utf-8")
+
+    def failing_replace(src, dst):
+        raise OSError("模拟替换失败")
+
+    monkeypatch.setattr(settings_store.os, "replace", failing_replace)
+    with pytest.raises(OSError):
+        settings_store.write_settings({"AMAP_REST_KEY": "new"})
+    assert env_file.read_text(encoding="utf-8") == "AMAP_REST_KEY=old\n"
+    assert [p.name for p in bare_workspace.iterdir() if ".tmp-" in p.name] == []
 
 
 # ---------------------------------------------------------------- 12. 隔离自检（务必放在本文件最后）

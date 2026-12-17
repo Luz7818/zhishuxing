@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from zhishuxing.llm.profile import (
     PassengerProfile,
     parse_preferences,
@@ -142,3 +144,67 @@ def test_profile_from_api_prefs_back_compat():
     # 旧版 PWA 只发结构化键,note 缺省也能解析
     legacy = profile_from_api_prefs({"strategy": "balanced", "walk": "normal", "crowd": "normal"})
     assert legacy.is_empty()
+
+
+# ---------------- 档案持久化:显式 to_dict/from_dict ----------------
+
+
+def test_profile_to_dict_from_dict_roundtrip_preserves_all_fields():
+    profile = rule_parse_preferences("轮椅老人出行,赶时间,去卫生间")
+    assert profile.has_priority_hint is True
+    data = profile.to_dict()
+    assert set(data) == {
+        "priorities", "hard", "soft", "persona", "raw_text", "source", "has_priority_hint"
+    }
+    assert json.loads(json.dumps(data, ensure_ascii=False)) == data  # 可被 JSON 直接存储
+
+    restored = PassengerProfile.from_dict(data)
+    assert restored.hard == profile.hard
+    assert restored.soft == profile.soft
+    assert restored.persona == profile.persona
+    assert restored.raw_text == profile.raw_text
+    assert restored.source == profile.source
+    assert restored.has_priority_hint is True
+    assert restored.priorities == pytest.approx(profile.priorities)
+
+
+def test_profile_from_dict_normalizes_priorities_and_applies_persona_implications():
+    profile = PassengerProfile.from_dict(
+        {
+            "priorities": {"time": 1.0, "distance": 0.0, "comfort": 1.0, "crowd": 0.0},
+            "hard": ["need_restroom", "unknown_key"],
+            "soft": [],
+            "persona": ["mobility"],
+            "source": "llm",
+            "has_priority_hint": True,
+        }
+    )
+    assert "unknown_key" not in profile.hard  # 未知键被过滤
+    assert profile.hard == ["need_restroom", "avoid_stairs"]  # 画像隐含约束重新应用
+    assert "prefer_elevator" in profile.soft
+    assert set(profile.priorities) == {"time", "distance", "comfort", "crowd"}
+    assert sum(profile.priorities.values()) == pytest.approx(1.0)
+    assert profile.priorities["time"] == pytest.approx(0.5)
+    assert profile.priorities["comfort"] == pytest.approx(0.5)
+    assert profile.source == "llm"
+    assert profile.has_priority_hint is True
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "PassengerProfile(priorities={'time': 0.55})",  # 历史 default=str 落库的 repr 字符串
+        {"priorities": {"time": 2.0}},                  # 超出 0..1
+        {"priorities": {"time": "0.5"}},                # 非数值
+        {"priorities": {"time": True}},                 # bool 不是合法权重
+        {"priorities": []},                              # 类型错误
+        {"hard": "need_restroom"},                       # 应为数组
+        {"soft": [{"bad": 1}]},                          # 元素应字符串
+        {"raw_text": 123},                               # 应为字符串
+        {"source": 123},
+    ],
+    ids=["repr-string", "range", "string", "bool", "prio-type", "hard-type", "soft-item", "raw-text", "source"],
+)
+def test_profile_from_dict_rejects_malformed_payloads(payload):
+    with pytest.raises(ValueError):
+        PassengerProfile.from_dict(payload)

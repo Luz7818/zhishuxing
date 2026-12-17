@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -72,6 +73,12 @@ def _local_checks(checker: _Checker, client: Any) -> None:
     from .core.scenarios import resolve_groups
 
     state = settings_store.read_state()
+    admin_password = (os.environ.get("ADMIN_PASSWORD") or "").strip()
+    # 先用未认证客户端探测管理端点(留到第 4 节出 PASS/FAIL 行),随后登录换取会话 Cookie
+    # 再探受保护的管理 POST —— 既验收门禁,也能在启用 ADMIN_PASSWORD 的部署上通过验收。
+    unauth_admin_status: Optional[int] = None
+    if state["admin_auth_enabled"]:
+        unauth_admin_status = client.post("/api/features/run_existing", json={}).status_code
 
     checker.section("1 配置与授权")
     missing = state["missing"]
@@ -91,6 +98,9 @@ def _local_checks(checker: _Checker, client: Any) -> None:
     )
 
     checker.section("2 Web 核心端点(进程内)")
+    if state["admin_auth_enabled"]:
+        login = client.post("/api/admin/login", json={"password": admin_password})
+        checker.check("验收客户端管理员登录", login.status_code == 200, f"实际 {login.status_code}")
     health = client.get("/health")
     checker.check("GET /health", health.status_code == 200)
     nav = client.post("/api/navigation/load", json={"file_path": str(cfg.paths.navigation_config)})
@@ -134,8 +144,7 @@ def _local_checks(checker: _Checker, client: Any) -> None:
 
     checker.section("4 管理端鉴权自检")
     if state["admin_auth_enabled"]:
-        blocked = client.post("/api/features/run_existing", json={})
-        checker.check("未登录访问管理端点被拒", blocked.status_code == 401, f"实际 {blocked.status_code}")
+        checker.check("未登录访问管理端点被拒", unauth_admin_status == 401, f"实际 {unauth_admin_status}")
     else:
         checker.check(
             "管理端鉴权", False, "未设置 ADMIN_PASSWORD:管理端点对内网开放,生产部署应设置", warn_only=True
@@ -211,11 +220,24 @@ def run_verify(url: Optional[str] = None, timeout: int = 5, report_dir: Optional
     if url:
         import requests
 
+        transport_errors: List[str] = []
+
         def fetch(method: str, path: str) -> Tuple[int, str]:
-            resp = requests.request(method, url.rstrip("/") + path, timeout=timeout)
-            return resp.status_code, resp.text
+            if transport_errors:
+                return 0, ""  # 首个传输错误已记录,后续探针直接快速失败,不重复等超时
+            try:
+                resp = requests.request(method, url.rstrip("/") + path, timeout=timeout)
+                return resp.status_code, resp.text
+            except ValueError as exc:  # 非法 URL / 缺少 scheme 等
+                transport_errors.append(f"URL 非法({type(exc).__name__})")
+                return 0, ""
+            except requests.RequestException as exc:  # 含 ConnectTimeout/ReadTimeout/ConnectionError
+                transport_errors.append(f"请求失败({type(exc).__name__})")
+                return 0, ""
 
         _remote_checks(checker, fetch, url)
+        if transport_errors:
+            checker.check("远程探针连通性", False, transport_errors[0])
     else:
         from .webapp.app import create_app
 

@@ -31,6 +31,22 @@ if (IS_DESKTOP) {
 
 const $ = (id) => document.getElementById(id);
 
+/* 视图顺序与快捷键(Alt+1..7)、动效/存储具名常量 */
+const TAB_ORDER = ["overview", "plan", "navigation", "flow", "rl", "reports", "settings"];
+const TAB_ICONS = {
+  overview: "i-overview", plan: "i-plan", navigation: "i-hub", flow: "i-flow",
+  rl: "i-rl", reports: "i-reports", settings: "i-sliders",
+};
+const THEME_FADE_MS = 260;
+const SWITCH_LEAVE_MS = 200;
+const ONBOARD_KEY = "zsx_onboarding_v1";
+const RECENT_KEY = "zsx_cmdk_recent";
+const CHART_DRAW_MS = 560;
+const NAV_ICON_POP_MS = 300;
+const TOAST_LIFE_MS = 2800;
+/* 手势编排与悬浮体/抽屉成组(.24~.34s),优先 animationend,setTimeout 仅作降级兜底 */
+const FLOAT_MS = { spawn: 300, morph: 360, collapse: 250, settle: 300, gliding: 250, redock: 340, dockOut: 240, toastOut: 320 };
+
 /* ---------------- API 客户端 ---------------- */
 
 async function request(url, opts) {
@@ -51,6 +67,12 @@ async function request(url, opts) {
 
 const api = {
   get: (url) => request(url),
+  /* /health 不走 {ok,data} 信封,单独读原始 JSON(其余端点一律 api.get/post) */
+  getRaw: async (url) => {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`请求失败: ${response.status}`);
+    return response.json();
+  },
   post: (url, body) =>
     request(url, {
       method: "POST",
@@ -66,13 +88,55 @@ function toast(message, type = "ok") {
   const el = document.createElement("div");
   el.className = `toast ${type}`;
   const icon = type === "err" ? "i-alert" : "i-check";
-  el.innerHTML = `<span class="t-ico ${type === "err" ? "err" : "ok"}"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#${icon}"/></svg></span><span></span>`;
+  el.innerHTML = `<span class="t-ico ${type === "err" ? "err" : "ok"}"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#${icon}"/></svg></span><span></span>`;
   el.lastElementChild.textContent = message;
   host.appendChild(el);
   setTimeout(() => {
     el.classList.add("out");
-    setTimeout(() => el.remove(), 320);
-  }, 2800);
+    setTimeout(() => el.remove(), FLOAT_MS.toastOut);
+  }, TOAST_LIFE_MS);
+}
+
+/* 手势/悬浮动画收口:优先 animationend,setTimeout 仅作 reduced-motion/无动画环境兜底 */
+function onceAnimationEnd(el, name, fallbackMs, fn) {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    el.removeEventListener("animationend", onEnd);
+    clearTimeout(timer);
+    fn();
+  };
+  const onEnd = (event) => {
+    if (event.target === el && (!name || event.animationName === name)) finish();
+  };
+  el.addEventListener("animationend", onEnd);
+  const timer = setTimeout(finish, fallbackMs);
+}
+
+function onceTransitionEnd(el, prop, fallbackMs, fn) {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    el.removeEventListener("transitionend", onEnd);
+    clearTimeout(timer);
+    fn();
+  };
+  const onEnd = (event) => {
+    if (event.target === el && (!prop || event.propertyName === prop)) finish();
+  };
+  el.addEventListener("transitionend", onEnd);
+  const timer = setTimeout(finish, fallbackMs);
+}
+
+/* KPI 数据到站:一次性 scaleX 0→1(移除类后强制重排再挂,同值不重播由 setTick 把关) */
+function arriveKpi(kpi) {
+  if (!kpi) return;
+  kpi.classList.remove("arrive");
+  void kpi.offsetWidth;
+  kpi.classList.add("arrive");
+  kpi.addEventListener("animationend", () => kpi.classList.remove("arrive"), { once: true });
 }
 
 async function withBusy(btn, runningText, fn) {
@@ -90,13 +154,15 @@ async function withBusy(btn, runningText, fn) {
   }
 }
 
-/* 数值换位:文本变化时轻上浮淡入一次(与顶栏标题 swap 同语言) */
+/* 数值换位:文本变化时轻上浮淡入一次(与顶栏标题 swap 同语言);KPI 顶部信号条数据到站一次性展开 */
 function setTick(el, text) {
   if (!el || el.textContent === String(text)) return;
   el.textContent = text;
   el.classList.remove("tick");
   void el.offsetWidth;
   el.classList.add("tick");
+  const kpi = el.closest && el.closest(".kpi");
+  if (kpi) arriveKpi(kpi);
 }
 
 function showRaw(preId, data) {
@@ -142,6 +208,10 @@ function showView(name) {
   const swap = () => {
     $("view-welcome").classList.toggle("hidden", name !== "welcome");
     $("app").classList.toggle("hidden", name !== "app");
+    if (name === "app") {
+      const title = $("page-title");
+      if (title) title.focus({ preventScroll: true });
+    }
   };
   if (name === "app" && document.startViewTransition && !reduceMotion()) {
     /* 进入工作台:新视图自下方上浮淡入(View Transition 快照栈)。
@@ -165,8 +235,66 @@ function showView(name) {
   }
 }
 
+/* 上手清单(localStorage 打勾清单,前缀固定 zsx_onboarding_v1) */
+function readOnboarding() {
+  try {
+    const raw = localStorage.getItem(ONBOARD_KEY);
+    const obj = raw ? JSON.parse(raw) : {};
+    return obj && typeof obj === "object" ? obj : {};
+  } catch (_) { return {}; }
+}
+
+function renderOnboarding() {
+  const steps = $$("#onboardingSteps .onboarding-step");
+  if (!steps.length) return;
+  const done = readOnboarding();
+  let count = 0;
+  steps.forEach((el) => {
+    const ok = !!done[el.dataset.step];
+    el.classList.toggle("done", ok);
+    if (ok) count += 1;
+  });
+  const badge = $("onboardingBadge");
+  if (badge) badge.textContent = `${count}/${steps.length}`;
+}
+
+function markOnboarding(step) {
+  if (!step) return;
+  const done = readOnboarding();
+  if (done[step]) return;
+  done[step] = true;
+  try { localStorage.setItem(ONBOARD_KEY, JSON.stringify(done)); } catch (_) { /* 忽略 */ }
+  renderOnboarding();
+}
+
+/* 最近访问(命令面板「最近」分组) */
+function loadRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(list) ? list.slice(0, 4) : [];
+  } catch (_) { return []; }
+}
+
+function pushRecent(entry) {
+  if (!entry || !entry.key) return;
+  const list = loadRecent().filter((x) => x.key !== entry.key);
+  list.unshift(entry);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 4))); } catch (_) { /* 忽略 */ }
+}
+
+function isEditableTarget(target) {
+  if (!target) return false;
+  const tag = (target.tagName || "").toLowerCase();
+  return tag === "input" || tag === "textarea" || tag === "select" || !!target.isContentEditable;
+}
+
 function switchTab(tab) {
-  $$(".nav-item[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  $$(".nav-item[data-tab]").forEach((b) => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle("active", active);
+    if (active) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   /* 旧页「发车」:淡出 + 轻微上行(--dur-2,比新页 pageIn --dur-3 快约 20%),
      期间 absolute + pointer-events:none 豁免布局回流,过渡结束后摘类落 display:none。
      定时摘类不依赖 transitionend;reduceMotion 或应用壳未显示(首次进入)时不加
@@ -176,17 +304,32 @@ function switchTab(tab) {
     clearTimeout(switchTab._leaving);
     $$("main section.leaving").forEach((s) => s.classList.remove("leaving"));
     prev.classList.add("leaving");
-    switchTab._leaving = setTimeout(() => prev.classList.remove("leaving"), 200);   /* --dur-2 + 余量 */
+    switchTab._leaving = setTimeout(() => prev.classList.remove("leaving"), SWITCH_LEAVE_MS);   /* --dur-2 + 余量 */
   }
   $$("main section").forEach((s) => s.classList.toggle("active", s.id === "tab-" + tab));
   const [t, sub] = TITLES[tab] || [tab, ""];
-  $("page-title").textContent = t;
+  const pageTitle = $("page-title");
+  pageTitle.textContent = t;
   $("page-sub").textContent = sub;
   /* 标题随页面轻换位 + 侧栏高亮药丸滑动,给出空间连续性 */
   const head = document.querySelector(".topbar-left > div");
   if (head) { head.classList.remove("swap"); void head.offsetWidth; head.classList.add("swap"); }
   moveNavPill();
+  /* 侧栏图标到站弹起:仅给新活动项加一次性 .nav-pop,animationend/兜底计时摘除 */
+  const activeIco = document.querySelector(`.nav-item[data-tab="${tab}"] .nv-ico`);
+  if (activeIco && !reduceMotion()) {
+    activeIco.classList.remove("nav-pop");
+    void activeIco.offsetWidth;
+    activeIco.classList.add("nav-pop");
+    onceAnimationEnd(activeIco, "navIconPop", NAV_ICON_POP_MS, () => activeIco.classList.remove("nav-pop"));
+  }
   $("scroll-area").scrollTo({ top: 0 });
+  /* 视图切换后焦点移主区标题(tabindex="-1"):键盘/读屏用户立即知道已到站 */
+  $("page-title").focus({ preventScroll: true });
+  if (tab === "plan") markOnboarding("plan");
+  if (tab === "navigation" && state.nav.grid) repaintNav();
+  if (tab === "rl" && rewardSeriesCache.length) renderRewardChart(false);
+  pushRecent({ key: `tab:${tab}`, type: "tab", tab, label: t, iconId: TAB_ICONS[tab] || "i-overview" });
   try { localStorage.setItem("zsx_tab", tab); } catch (_) { /* 隐私模式忽略 */ }
 }
 
@@ -203,6 +346,13 @@ function initNavPill() {
   nav.appendChild(navPill);
   moveNavPill(true);
   window.addEventListener("resize", () => moveNavPill(true));
+  /* 侧栏收起/展开会改宽度并隐藏分组标签，过渡期间 ResizeObserver 持续重算药丸几何 */
+  if (typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => moveNavPill(true));
+    ro.observe(nav);
+    const sidebar = document.querySelector(".sidebar");
+    if (sidebar) ro.observe(sidebar);
+  }
 }
 
 function moveNavPill(instant) {
@@ -237,6 +387,8 @@ function lastTab() {
 function enterApp() {
   showView("app");
   initAppOnce();
+  const pageTitle = $("page-title");
+  if (pageTitle) pageTitle.focus({ preventScroll: true });
 }
 
 /* ---------------- 主题(明/暗,记忆偏好) ---------------- */
@@ -247,7 +399,7 @@ function reduceMotion() {
 
 function applyTheme(theme) {
 /* 主题切换:无页面级动画(GitHub/Linear 同款)。
-   切换瞬间挂 theme-fading 类,让全站颜色以统一曲线滑入新配色,260ms 后移除;
+   切换瞬间挂 theme-fading 类,让全站颜色以 --dur-theme 统一滑入新配色,260ms 后移除;
    reduced-motion 下全局规则会抑制过渡,表现为瞬时切换 */
   document.documentElement.dataset.theme = theme;
   try { localStorage.setItem("zsx_theme", theme); } catch (_) { /* 隐私模式忽略 */ }
@@ -255,7 +407,7 @@ function applyTheme(theme) {
     const root = document.documentElement;
     root.classList.add("theme-fading");
     clearTimeout(applyTheme._t);
-    applyTheme._t = setTimeout(() => root.classList.remove("theme-fading"), 260);
+    applyTheme._t = setTimeout(() => root.classList.remove("theme-fading"), THEME_FADE_MS);
   }
   /* 画布取色随主题变(F5):可见画布立即按新令牌重绘(瞬时路径,不重放描线动画) */
   repaintThemedCanvases();
@@ -272,15 +424,16 @@ function repaintThemedCanvases() {
   if (rewardSeriesCache.length) {
     const colors = chartColors();
     rewardSeriesCache = rewardSeriesCache.map((s, i) => ({ ...s, color: colors[i % colors.length] }));
-    drawLineChart($("rewardCanvas"), rewardSeriesCache, { animate: false });
+    renderRewardChart(false);
     $$("#rewardLegend .swatch").forEach((sw, i) => { sw.style.background = colors[i % colors.length]; });
+  } else if ($("rewardCanvas")) {
+    drawChartEmpty($("rewardCanvas"), "暂无 *_env_*.npy 奖励数据（训练后自动出现）");
   }
   if (ftSeriesCache) {
     const fc = ftColors();
     ftSeriesCache.loss[0] = { ...ftSeriesCache.loss[0], color: fc[0] };
     ftSeriesCache.metric = ftSeriesCache.metric.map((s, i) => ({ ...s, color: fc[i + 1] }));
-    drawLineChart($("ftLossCanvas"), ftSeriesCache.loss, { animate: false });
-    drawLineChart($("ftMetricCanvas"), ftSeriesCache.metric, { animate: false, yMin: 0, yMax: 1 });
+    renderFtCharts(false);
   }
   if (chatRouteView && $("chatRouteCanvas") && state.nav.grid) {
     drawGrid($("chatRouteCanvas"), state.nav.grid, chatRouteView);
@@ -317,7 +470,10 @@ const LANDMARK_ALIAS = {
   nursing_room: "母婴室",
 };
 
-const lmName = (key) => LANDMARK_ALIAS[key] || key;
+const lmName = (key) => {
+  const labels = state.nav.grid && state.nav.grid.landmark_labels;
+  return (labels && labels[key]) || LANDMARK_ALIAS[key] || key;
+};
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -333,10 +489,99 @@ function roundRect(ctx, x, y, w, h, r) {
    (移动端 mobile_app.html drawGrid 为同款先例);令牌组见 style.css --canvas-* */
 const cvar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-function drawGrid(canvas, grid, view) {
+/* 高清画布:backing store = CSS 尺寸 × min(devicePixelRatio, 2),逻辑坐标仍为 CSS px。
+   CSS 侧画布均设 aspect-ratio(见 style.css),改 backing store 不会改变布局尺寸;
+   隐藏态(width=0)退回原始属性尺寸,展示后 ResizeObserver 防抖重绘。 */
+const CANVAS_BASE = new WeakMap();
+function fitCanvas(canvas) {
+  if (!canvas) return { w: 0, h: 0, dpr: 1 };
+  if (!CANVAS_BASE.has(canvas)) {
+    CANVAS_BASE.set(canvas, { w: canvas.width || 640, h: canvas.height || 320 });
+  }
+  const base = CANVAS_BASE.get(canvas);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(1, Math.round(rect.width || base.w));
+  const h = Math.max(1, Math.round(rect.height || base.h));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const bw = Math.round(w * dpr);
+  const bh = Math.round(h * dpr);
+  if (canvas.width !== bw) canvas.width = bw;
+  if (canvas.height !== bh) canvas.height = bh;
   const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
+  if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { w, h, dpr };
+}
+
+/* 画布重绘注册表 + ResizeObserver 防抖:窗口/容器变化或 DPR 变化后按新尺寸重绘终态 */
+const canvasPainters = new WeakMap();
+let canvasResizeObserver = null;
+let canvasResizeTimer = 0;
+function registerCanvas(canvas, repaint) {
+  if (!canvas || !repaint) return;
+  canvasPainters.set(canvas, repaint);
+  if (!canvasResizeObserver && typeof ResizeObserver !== "undefined") {
+    canvasResizeObserver = new ResizeObserver(() => {
+      clearTimeout(canvasResizeTimer);
+      canvasResizeTimer = setTimeout(() => {
+        $$("canvas").forEach((c) => {
+          const fn = canvasPainters.get(c);
+          if (fn && c.isConnected) fn();
+        });
+      }, 120);
+    });
+  }
+  if (canvasResizeObserver) {
+    try { canvasResizeObserver.observe(canvas); } catch (_) { /* 环境不支持时静默 */ }
+  }
+}
+
+/* 设施三元编码(色 + 纹样 + 字):与 web/mobile/mobile_app.html 的 FACILITY_STYLE 同表;
+   直梯=琥珀实心 / 扶梯=琥珀斜纹 / 楼梯=深琥珀横纹 / 拥挤区=红点阵
+   图例(.sw-*)与 CSS 令牌 --fac-* 同值(docs/DESIGN.md「设施三元编码」) */
+const FACILITY_STYLE = {
+  elevator: { label: "直梯", color: "#f59e0b", pattern: "solid", patternLabel: "实心" },
+  escalator: { label: "扶梯", color: "#fbbf24", pattern: "diagonal", patternLabel: "斜纹" },
+  stairs: { label: "楼梯", color: "#b45309", pattern: "horizontal", patternLabel: "横纹" },
+  crowd: { label: "拥挤区", color: "#ef4444", pattern: "dots", patternLabel: "点阵" },
+};
+
+/* 画布字体:读 body 的 computed font-family,不硬编码字体名(与控制台字栈统一) */
+const canvasFont = (px, weight) => `${weight ? `${weight} ` : ""}${px}px ${getComputedStyle(document.body).fontFamily}`;
+
+/* 设施纹样 CanvasPattern(tile 8px):缓存挂在各自 2D 上下文上,互不串用 */
+const facilityPatterns = new WeakMap();
+function facilityFill(ctx, style) {
+  if (!style || style.pattern === "solid") return style ? style.color : null;
+  let cache = facilityPatterns.get(ctx);
+  if (!cache) { cache = new Map(); facilityPatterns.set(ctx, cache); }
+  const key = `${style.pattern}|${style.color}`;
+  if (cache.has(key)) return cache.get(key);
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 8;
+  const t = tile.getContext("2d");
+  t.fillStyle = style.color;
+  t.strokeStyle = style.color;
+  t.lineWidth = 2;
+  if (style.pattern === "diagonal") {
+    t.globalAlpha = 0.22; t.fillRect(0, 0, 8, 8); t.globalAlpha = 1;
+    for (let i = -8; i < 12; i += 5) { t.beginPath(); t.moveTo(i, 8); t.lineTo(i + 8, 0); t.stroke(); }
+  } else if (style.pattern === "horizontal") {
+    t.globalAlpha = 0.22; t.fillRect(0, 0, 8, 8); t.globalAlpha = 1;
+    for (let y = 2; y < 8; y += 4) { t.beginPath(); t.moveTo(0, y); t.lineTo(8, y); t.stroke(); }
+  } else {
+    t.globalAlpha = 0.18; t.fillRect(0, 0, 8, 8); t.globalAlpha = 1;
+    for (let y = 0; y < 8; y += 4) for (let x = 0; x < 8; x += 4) {
+      t.beginPath(); t.arc(x + 2, y + 2, 1.4, 0, Math.PI * 2); t.fill();
+    }
+  }
+  const pat = ctx.createPattern(tile, "repeat") || style.color;
+  cache.set(key, pat);
+  return pat;
+}
+
+function drawGrid(canvas, grid, view) {
+  const { w: W, h: H } = fitCanvas(canvas);
+  const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, W, H);
 
   const cell = Math.min((W - 30) / grid.width, (H - 30) / grid.height);
@@ -368,20 +613,17 @@ function drawGrid(canvas, grid, view) {
     ctx.fill();
   });
 
-  // 设施语义层（楼梯/扶梯/直梯/拥挤区）
-  const TAG_STYLE = {
-    stairs: "rgba(249,115,22,0.55)",
-    escalator: "rgba(251,191,36,0.5)",
-    elevator: "rgba(52,211,153,0.55)",
-    crowd: "rgba(248,113,113,0.28)",
-  };
+  // 设施语义层（色+纹样+字三元编码; 与图例/mobile_app.html 同一张 FACILITY_STYLE 表）
   Object.entries(grid.cell_tags || {}).forEach(([tag, cells]) => {
-    const color = TAG_STYLE[tag];
-    if (!color) return;
-    ctx.fillStyle = color;
+    const style = FACILITY_STYLE[tag];
+    if (!style || !Array.isArray(cells)) return;
+    const fill = facilityFill(ctx, style);
     cells.forEach(([tx, ty]) => {
+      ctx.fillStyle = fill;
+      ctx.globalAlpha = style.pattern === "solid" ? 0.88 : 0.95;
       roundRect(ctx, ox + tx * cell + 2, oy + ty * cell + 2, cell - 4, cell - 4, 4);
       ctx.fill();
+      ctx.globalAlpha = 1;
     });
   });
 
@@ -389,12 +631,15 @@ function drawGrid(canvas, grid, view) {
   if (view && view.hover) {
     const [hx, hy] = view.hover;
     if (hx >= 0 && hy >= 0 && hx < grid.width && hy < grid.height) {
-      ctx.fillStyle = "rgba(56,189,248,.13)";
+      ctx.fillStyle = cvar("--path-route");
+      ctx.globalAlpha = 0.13;
       roundRect(ctx, ox + hx * cell + 1.5, oy + hy * cell + 1.5, cell - 3, cell - 3, 4);
       ctx.fill();
-      ctx.strokeStyle = "rgba(56,189,248,.5)";
+      ctx.strokeStyle = cvar("--path-route");
+      ctx.globalAlpha = 0.5;
       ctx.lineWidth = 1.5;
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -402,25 +647,26 @@ function drawGrid(canvas, grid, view) {
   Object.entries(grid.landmarks).forEach(([key, [lx, ly]]) => {
     const cx = ox + lx * cell + cell / 2;
     const cy = oy + ly * cell + cell / 2;
-    ctx.fillStyle = "#f59e0b";
+    ctx.fillStyle = cvar("--canvas-landmark");
     ctx.beginPath();
     ctx.arc(cx, cy, Math.max(4, cell * 0.22), 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = cvar("--canvas-text");
-    ctx.font = `${Math.max(10, cell * 0.52)}px "Microsoft YaHei"`;
+    ctx.font = canvasFont(Math.max(10, cell * 0.52));
     ctx.textAlign = "center";
     ctx.fillText(lmName(key), cx, cy - cell * 0.55);
   });
 
-  // 路径（支持动画进度）
+  // 路径（支持动画进度）: 路径信号青
   const route = (view && view.route) || [];
+  const routeColor = cvar("--path-route");
   if (route.length > 1) {
     const progress = view && view.progress !== undefined ? view.progress : 1;
-    ctx.strokeStyle = "#38bdf8";
+    ctx.strokeStyle = routeColor;
     ctx.lineWidth = Math.max(3, cell * 0.28);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    ctx.shadowColor = "rgba(56,189,248,0.7)";
+    ctx.shadowColor = routeColor;
     ctx.shadowBlur = 8;
     ctx.beginPath();
     const upto = 1 + Math.floor((route.length - 1) * progress);
@@ -435,7 +681,7 @@ function drawGrid(canvas, grid, view) {
     ctx.shadowBlur = 0;
   }
 
-  // 起点 / 终点
+  // 起点 / 终点: 路径起终点信号令牌(青=起点 / 绿=终点),标签取画布底色保证对比
   const marker = (point, color, label) => {
     if (!point) return;
     const cx = ox + point[0] * cell + cell / 2;
@@ -447,69 +693,206 @@ function drawGrid(canvas, grid, view) {
     ctx.strokeStyle = "rgba(255,255,255,0.85)";
     ctx.lineWidth = 2;
     ctx.stroke();
-    ctx.fillStyle = "#fff";
-    ctx.font = `bold ${Math.max(10, cell * 0.5)}px "Microsoft YaHei"`;
+    ctx.fillStyle = cvar("--canvas-bg");
+    ctx.font = canvasFont(Math.max(10, cell * 0.5), "bold");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(label, cx, cy + 0.5);
     ctx.textBaseline = "alphabetic";
   };
-  marker(view && view.start, "#22d3ee", "起");
-  marker(view && view.goal, "#34d399", "终");
+  marker(view && view.start, cvar("--path-origin"), "起");
+  marker(view && view.goal, cvar("--path-dest"), "终");
 }
 
-/* 图表序列色(F5):明暗两组,亮色取 600 系保证浅底对比度;随主题取用 */
-const CHART_COLORS = {
-  dark: ["#38bdf8", "#f59e0b", "#34d399", "#a78bfa", "#f87171"],
-  light: ["#0284c7", "#b45309", "#059669", "#7c3aed", "#dc2626"],
-};
-const chartColors = () => CHART_COLORS[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
+/* 图表序列色(F3 令牌化):从 CSS 令牌 --chart-1..5 取色(明暗取值见 style.css / docs/DESIGN.md) */
+const chartColors = () => [1, 2, 3, 4, 5].map((i) => cvar(`--chart-${i}`));
 
-/* 微调序列色(2.12 收尾):F5 时留缓存的暗色板硬编码收编,与 CHART_COLORS 同口径——
-   明暗两组、亮色取 600 系保证浅底对比度;[损失, BLEU4, ROUGE-1, ROUGE-L] 各自
-   色相稳定(损失红、指标蓝/绿/琥珀),不随 chartColors 调色板序号漂移 */
-const FT_COLORS = {
-  dark: ["#f87171", "#38bdf8", "#34d399", "#f59e0b"],
-  light: ["#dc2626", "#0284c7", "#059669", "#b45309"],
+/* 微调序列色:[损失, BLEU-4, ROUGE-1, ROUGE-L] 固定映射图表令牌(红/青/绿/琥珀),
+   色相稳定不随调色板序号漂移;重绘走 repaintThemedCanvases 既有路径 */
+const ftColors = () => {
+  const c = chartColors();
+  return [c[4], c[0], c[2], c[1]];
 };
-const ftColors = () => FT_COLORS[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
 
-/* 回退折线色(2.12 收尾):行进线/辉光/起终点 pin 随明暗主题取色,亮色取 600 系;
-   重绘走 repaintThemedCanvases 既有路径(折线缓存按新主题重画终态) */
-const POLYLINE_COLORS = {
-  dark: { route: "#38bdf8", routeGlow: "rgba(56,189,248,.6)", origin: "#22d3ee", dest: "#34d399" },
-  light: { route: "#0284c7", routeGlow: "rgba(2,132,199,.6)", origin: "#0891b2", dest: "#059669" },
-};
-const polylineColors = () => POLYLINE_COLORS[document.documentElement.dataset.theme === "dark" ? "dark" : "light"];
+/* 回退折线色:行进线/起终点取路径信号令牌(青=起点 / 绿=终点),随明暗主题解析 */
+const polylineColors = () => ({
+  route: cvar("--path-route"),
+  origin: cvar("--path-origin"),
+  dest: cvar("--path-dest"),
+});
 
 /* 同一画布的描线动画互斥:新数据到达即取消旧帧,不叠加 */
 const chartAnims = new WeakMap();
 
-function drawLineChart(canvas, series, opts = {}) {
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
+const chartStates = new WeakMap();
+const chartBound = new WeakSet();
+const CHART_TIP = "悬停或聚焦画布后按 ←/→ 查看读数";
 
-  const pad = { l: 52, r: 14, t: 14, b: 30 };
-  const allY = series.flatMap((s) => s.y);
-  if (!allY.length) return;
+const fmtTick = (v, span) => {
+  if (!Number.isFinite(v)) return "—";
+  if (Math.abs(v - Math.round(v)) < 1e-9) return String(Math.round(v));
+  return span <= 5 ? v.toFixed(1) : String(Math.round(v));
+};
+const fmtNum = (v, decimals = 3) => (Number.isFinite(v) ? Number(v).toFixed(decimals) : "—");
+
+function setChartReadout(opts, text) {
+  if (!opts || !opts.readoutId) return;
+  const el = $(opts.readoutId);
+  if (el) el.textContent = text;
+}
+
+function drawChartHover(ctx, st) {
+  const { pad, W, H, toPx, series, opts } = st;
+  const hx = st.hoverX;
+  if (hx === null || hx === undefined) return;
+  const [px] = toPx(hx, st.yMin);
+  if (px < pad.l || px > W - pad.r) return;
+  ctx.save();
+  ctx.strokeStyle = cvar("--canvas-text-dim");
+  ctx.globalAlpha = 0.7;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(px, pad.t);
+  ctx.lineTo(px, H - pad.b);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  const colors = chartColors();
+  const rows = [];
+  series.forEach((s, si) => {
+    const color = s.color || colors[si % colors.length];
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < s.x.length; i++) {
+      const d = Math.abs(s.x[i] - hx);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    const [qx, qy] = toPx(s.x[best], s.y[best]);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(qx, qy, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = cvar("--canvas-bg");
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    rows.push({ name: s.name || `序列 ${si + 1}`, value: fmtNum(s.y[best], opts.tipDecimals !== undefined ? opts.tipDecimals : 3), color });
+  });
+
+  const title = `${fmtTick(hx, st.xMax - st.xMin)}${opts.xUnit ? " " + opts.xUnit : ""}`;
+  ctx.font = canvasFont(11);
+  const lineH = 16;
+  let boxW = ctx.measureText(title).width;
+  rows.forEach((r) => { boxW = Math.max(boxW, ctx.measureText(`${r.name}: ${r.value}`).width + 14); });
+  boxW += 16;
+  const boxH = 12 + lineH * (rows.length + 1);
+  let bx = px + 12;
+  if (bx + boxW > W - pad.r) bx = px - boxW - 12;
+  if (bx < 4) bx = 4;
+  const by = pad.t + 4;
+  ctx.fillStyle = cvar("--surface");
+  ctx.globalAlpha = 0.96;
+  roundRect(ctx, bx, by, boxW, boxH, 4);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = cvar("--line-2");
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = cvar("--t1");
+  ctx.fillText(title, bx + 8, by + 14);
+  rows.forEach((r, i) => {
+    ctx.fillStyle = r.color;
+    ctx.beginPath();
+    ctx.arc(bx + 12, by + 14 + lineH * (i + 1), 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = cvar("--t2");
+    ctx.fillText(`${r.name}: ${r.value}`, bx + 20, by + 14 + lineH * (i + 1));
+  });
+  ctx.restore();
+  setChartReadout(opts, `${title} · ${rows.map((r) => `${r.name}=${r.value}`).join(" · ")}`);
+}
+
+function setChartHover(canvas, x) {
+  const st = chartStates.get(canvas);
+  if (!st) return;
+  st.hoverX = x;
+  const prev = chartAnims.get(canvas);
+  if (prev) { cancelAnimationFrame(prev); chartAnims.delete(canvas); }
+  st.paint(1);
+}
+
+function clearChartHover(canvas) {
+  const st = chartStates.get(canvas);
+  if (!st || st.hoverX === null || st.hoverX === undefined) return;
+  st.hoverX = null;
+  st.paint(1);
+  setChartReadout(st.opts, CHART_TIP);
+}
+
+function drawLineChart(canvas, series, opts = {}) {
+  if (!canvas) return;
+  const prevAnim = chartAnims.get(canvas);
+  if (prevAnim) { cancelAnimationFrame(prevAnim); chartAnims.delete(canvas); }
+  const { w: W, h: H } = fitCanvas(canvas);
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, W, H);
+
+  /* 清洗序列:空/单点/全部非法 → drawChartEmpty 并给下一步提示 */
+  const clean = [];
+  (series || []).forEach((s, si) => {
+    if (!s || !Array.isArray(s.y)) return;
+    const xs = [];
+    const ys = [];
+    s.y.forEach((yv, j) => {
+      const num = Number(yv);
+      const xv = s.x && Number.isFinite(Number(s.x[j])) ? Number(s.x[j]) : j;
+      if (Number.isFinite(num)) { xs.push(xv); ys.push(num); }
+    });
+    if (ys.length) clean.push({ ...s, name: s.name || `序列 ${si + 1}`, x: xs, y: ys });
+  });
+  const maxLen = clean.reduce((m, s) => Math.max(m, s.y.length), 0);
+  if (!clean.length || maxLen < 2) {
+    const text = !clean.length
+      ? (opts.emptyText || "暂无数据 · 运行后在此查看曲线\n下一步：完成训练/微调后刷新")
+      : (opts.singleText || "数据点不足(仅 1 个点) · 继续训练后刷新");
+    drawChartEmpty(canvas, text);
+    chartStates.delete(canvas);
+    setChartReadout(opts, !clean.length ? "暂无数据" : "数据点不足");
+    return;
+  }
+
+  const pad = { l: 52, r: 16, t: 16, b: 40 };
+  const allY = clean.flatMap((s) => s.y);
   let yMin = opts.yMin !== undefined ? opts.yMin : Math.min(...allY);
   let yMax = opts.yMax !== undefined ? opts.yMax : Math.max(...allY);
+  if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
+    drawChartEmpty(canvas, "数据异常 · 请检查数据源后刷新");
+    chartStates.delete(canvas);
+    return;
+  }
   if (yMax - yMin < 1e-9) yMax = yMin + 1;
-  const xMax = Math.max(...series.map((s) => (s.x && s.x.length ? s.x[s.x.length - 1] : s.y.length - 1)));
+  const xMaxRaw = Math.max(...clean.map((s) => s.x[s.x.length - 1]));
   const xMin = 0;
+  const xMax = xMaxRaw > xMin ? xMaxRaw : xMin + 1;
 
   const toPx = (xi, yi) => [
     pad.l + ((xi - xMin) / Math.max(xMax - xMin, 1e-9)) * (W - pad.l - pad.r),
     H - pad.b - ((yi - yMin) / (yMax - yMin)) * (H - pad.t - pad.b),
   ];
 
+  const st = { canvas, series: clean, opts, W, H, pad, xMin, xMax, yMin, yMax, toPx, hoverX: null, paint: null };
+
   const render = (progress) => {
     ctx.clearRect(0, 0, W, H);
+    ctx.lineWidth = 1;
     ctx.strokeStyle = cvar("--canvas-line");
     ctx.fillStyle = cvar("--canvas-text-dim");
-    ctx.font = '11px "Microsoft YaHei"';
+    ctx.font = canvasFont(11);
+    /* y 轴网格与刻度 */
     ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
     for (let i = 0; i <= 4; i++) {
       const yv = yMin + ((yMax - yMin) * i) / 4;
       const [, py] = toPx(xMin, yv);
@@ -517,61 +900,168 @@ function drawLineChart(canvas, series, opts = {}) {
       ctx.moveTo(pad.l, py);
       ctx.lineTo(W - pad.r, py);
       ctx.stroke();
-      ctx.fillText(yv.toFixed(opts.yDecimals !== undefined ? opts.yDecimals : 1), pad.l - 8, py + 4);
+      ctx.fillText(yv.toFixed(opts.yDecimals !== undefined ? opts.yDecimals : 1), pad.l - 8, py);
     }
-
+    /* x 轴刻度、单位 */
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "center";
+    for (let i = 0; i <= 4; i++) {
+      const xv = xMin + ((xMax - xMin) * i) / 4;
+      const [px] = toPx(xv, yMin);
+      ctx.beginPath();
+      ctx.strokeStyle = cvar("--canvas-line");
+      ctx.moveTo(px, H - pad.b);
+      ctx.lineTo(px, H - pad.b + 4);
+      ctx.stroke();
+      ctx.fillText(fmtTick(xv, xMax - xMin), px, H - pad.b + 18);
+    }
+    if (opts.xUnit) {
+      ctx.textAlign = "right";
+      ctx.fillText(opts.xUnit, W - pad.r, H - 4);
+    }
+    /* 折线(描线进度) */
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.l, pad.t - 4, W - pad.l - pad.r, H - pad.t - pad.b + 8);
+    ctx.clip();
     const colors = chartColors();
-    series.forEach((s, si) => {
+    clean.forEach((s, si) => {
       const color = s.color || colors[si % colors.length];
       ctx.strokeStyle = color;
       ctx.lineWidth = s.width || 2;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
       ctx.beginPath();
       const n = s.y.length;
       const upto = Math.max(2, Math.ceil(n * progress));
       for (let i = 0; i < Math.min(n, upto); i++) {
-        const xi = s.x ? s.x[i] : i;
-        const [px, py] = toPx(xi, s.y[i]);
+        const [px, py] = toPx(s.x[i], s.y[i]);
         if (i === 0) ctx.moveTo(px, py);
         else ctx.lineTo(px, py);
       }
       ctx.stroke();
+      if (progress >= 1) {
+        const [lx, ly] = toPx(s.x[n - 1], s.y[n - 1]);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
     });
+    ctx.restore();
+    if (st.hoverX !== null && st.hoverX !== undefined && progress >= 1) drawChartHover(ctx, st);
   };
+  st.paint = render;
+  chartStates.set(canvas, st);
 
-  const prev = chartAnims.get(canvas);
-  if (prev) cancelAnimationFrame(prev);
+  /* 图表读数交互(同一画布只绑定一次):pointermove / 触摸十字线 + 最近点读数、键盘 ←/→ 读数 */
+  if (!chartBound.has(canvas)) {
+    chartBound.add(canvas);
+    canvas.setAttribute("tabindex", "0");
+    const xFromClient = (clientX) => {
+      const cur = chartStates.get(canvas);
+      if (!cur) return null;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width) return null;
+      const px = ((clientX - rect.left) * cur.W) / rect.width;
+      const clamped = Math.max(cur.pad.l, Math.min(cur.W - cur.pad.r, px));
+      return cur.xMin + ((clamped - cur.pad.l) / Math.max(cur.W - cur.pad.l - cur.pad.r, 1)) * (cur.xMax - cur.xMin);
+    };
+    canvas.addEventListener("pointermove", (event) => {
+      const x = xFromClient(event.clientX);
+      if (x !== null) setChartHover(canvas, x);
+    });
+    canvas.addEventListener("pointerleave", () => clearChartHover(canvas));
+    const onTouch = (event) => {
+      if (!event.touches || !event.touches.length) return;
+      const x = xFromClient(event.touches[0].clientX);
+      if (x !== null) setChartHover(canvas, x);
+    };
+    canvas.addEventListener("touchstart", onTouch, { passive: true });
+    canvas.addEventListener("touchmove", onTouch, { passive: true });
+    canvas.addEventListener("keydown", (event) => {
+      const cur = chartStates.get(canvas);
+      if (!cur) return;
+      if (event.key === "Escape") { clearChartHover(canvas); return; }
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const xs = [...new Set(cur.series.flatMap((s) => s.x))].sort((a, b) => a - b);
+      if (!xs.length) return;
+      let idx = -1;
+      if (cur.hoverX !== null && cur.hoverX !== undefined) {
+        idx = xs.findIndex((v) => Math.abs(v - cur.hoverX) < 1e-9);
+        if (idx < 0) {
+          let bestDist = Infinity;
+          xs.forEach((v, i) => {
+            const d = Math.abs(v - cur.hoverX);
+            if (d < bestDist) { bestDist = d; idx = i; }
+          });
+        }
+      } else {
+        idx = xs.length - 1;
+      }
+      if (event.key === "ArrowRight") idx = Math.min(xs.length - 1, idx + 1);
+      else idx = Math.max(0, idx - 1);
+      setChartHover(canvas, xs[idx]);
+    });
+    canvas.addEventListener("blur", () => clearChartHover(canvas));
+  }
 
-  /* 描线入场:约 0.56s ease-out,坐标轴常驻、折线自左向右落笔;
+  /* 描线入场:0.56s ease-out,坐标轴常驻、折线自左向右落笔;
      reduced-motion 或显式 animate:false 时直接画终态 */
-  if (opts.animate === false || reduceMotion()) { render(1); return; }
+  if (opts.animate === false || reduceMotion()) {
+    render(1);
+    if (!opts.keepHover) setChartReadout(opts, CHART_TIP);
+    return;
+  }
   const t0 = performance.now();
-  const dur = 560;
+  const dur = CHART_DRAW_MS;
   const frame = (now) => {
     const t = Math.min(1, (now - t0) / dur);
     render(1 - Math.pow(1 - t, 3));
     if (t < 1) chartAnims.set(canvas, requestAnimationFrame(frame));
-    else chartAnims.delete(canvas);
+    else {
+      chartAnims.delete(canvas);
+      render(1);
+      setChartReadout(opts, CHART_TIP);
+    }
   };
+  setChartReadout(opts, CHART_TIP);
   chartAnims.set(canvas, requestAnimationFrame(frame));
 }
 
 function ctxClear(canvas) {
-  canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+  const { w: W, h: H } = fitCanvas(canvas);
+  canvas.getContext("2d").clearRect(0, 0, W, H);
 }
 
 function drawChartEmpty(canvas, text) {
-  ctxClear(canvas);
+  const { w: W, h: H } = fitCanvas(canvas);
   const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, W, H);
   ctx.fillStyle = cvar("--canvas-text-dim");
-  ctx.font = '13px "Microsoft YaHei"';
+  ctx.font = canvasFont(13);
   ctx.textAlign = "center";
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+  ctx.textBaseline = "middle";
+  const maxW = Math.max(120, W - 48);
+  const out = [];
+  String(text || "").split("\n").forEach((line) => {
+    let cur = "";
+    for (const ch of line) {
+      if (cur && ctx.measureText(cur + ch).width > maxW) { out.push(cur); cur = ch; }
+      else cur += ch;
+    }
+    out.push(cur);
+  });
+  const lh = 20;
+  const startY = H / 2 - ((out.length - 1) * lh) / 2;
+  out.forEach((line, i) => ctx.fillText(line, W / 2, startY + i * lh));
+  ctx.textBaseline = "alphabetic";
 }
 
 function drawPolyline(canvas, coords, labels = {}, progress = 1) {
+  const { w: W, h: H } = fitCanvas(canvas);
   const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
   ctx.clearRect(0, 0, W, H);
   if (!coords || coords.length < 2) return;
 
@@ -598,7 +1088,7 @@ function drawPolyline(canvas, coords, labels = {}, progress = 1) {
   ctx.strokeStyle = pc.route;
   ctx.lineWidth = 3;
   ctx.lineJoin = "round";
-  ctx.shadowColor = pc.routeGlow;
+  ctx.shadowColor = pc.route;
   ctx.shadowBlur = 8;
   ctx.beginPath();
   const upto = Math.max(2, Math.ceil(coords.length * progress));
@@ -621,7 +1111,7 @@ function drawPolyline(canvas, coords, labels = {}, progress = 1) {
     ctx.stroke();
     if (label) {
       ctx.fillStyle = cvar("--canvas-text");
-      ctx.font = '12px "Microsoft YaHei"';
+      ctx.font = canvasFont(12);
       ctx.textAlign = "center";
       ctx.fillText(label, x, y - 13);
     }
@@ -640,7 +1130,7 @@ function animatePolyline(canvas, coords, labels) {
   if (prev) cancelAnimationFrame(prev);
   if (reduceMotion()) { drawPolyline(canvas, coords, labels, 1); return; }
   const t0 = performance.now();
-  const dur = 560;
+  const dur = CHART_DRAW_MS;
   const frame = (now) => {
     const t = Math.min(1, (now - t0) / dur);
     drawPolyline(canvas, coords, labels, 1 - Math.pow(1 - t, 3));
@@ -729,7 +1219,7 @@ async function renderAmapMap(polyline, labels) {
   const path = polyline.map(([lng, lat]) => new AMap.LngLat(lng, lat));
   const line = new AMap.Polyline({
     path,
-    strokeColor: "#38bdf8",
+    strokeColor: cvar("--path-route"),
     strokeWeight: 6,
     strokeOpacity: 0.92,
     showDir: true,
@@ -759,70 +1249,135 @@ const state = {
   plan: { strategy: "balanced", walkShort: false, crowdAvoid: false, preferElevator: false, needRestroom: false },
   llm: { preferReal: false },
   chat: { sessionId: null, busy: false },
+  ops: { health: null, rl: null, rewards: null },
 };
+
+/* AI 模式徽章同源:对话头部 ai-mode-chip 与 Dock 收起态 dock-mode-badge 同步 */
+function setAiModeBadge(real) {
+  const label = real ? "真实端点" : "离线 Mock";
+  const cls = `badge${real ? " ok" : ""}`;
+  const chip = $("ai-mode-chip");
+  if (chip) { chip.className = cls; chip.textContent = label; }
+  const dockBadge = $("dockModeBadge");
+  if (dockBadge) { dockBadge.className = `${cls} dock-mode-badge`; dockBadge.textContent = label; }
+  const engineState = $("llmEngineState");
+  if (engineState) engineState.textContent = `当前适配器：${real ? "真实 OpenAI 兼容端点" : "离线 Mock 模板（确定性降级）"}`;
+}
+
+/* 概览「运行态势带」:仅组合既有 /health、/api/rl/status、/api/rl/rewards 字段,失败降级占位 */
+function renderOpsBand() {
+  const { health, rl, rewards } = state.ops;
+  const set = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  if (health) {
+    set("opsHealth", health.online ? "在线" : "离线");
+    set("opsNav", health.online ? (health.navFile || "已加载") : "—");
+  } else {
+    set("opsHealth", "连接中…");
+    set("opsNav", "—");
+  }
+  if (rl) {
+    set("opsPolicy", rl.policy_source || "—");
+    set("opsStep", rl.latest_step_k ? `${rl.latest_step_k}k` : "—");
+  } else {
+    set("opsPolicy", "—");
+    set("opsStep", "—");
+  }
+  if (rewards) {
+    set("opsReward", `最新 ${rewards.latest} / 最佳 ${rewards.best}`);
+  } else {
+    set("opsReward", "—");
+  }
+}
 
 /* ---------------- 顶栏 / 健康检查 ---------------- */
 
 async function refreshTopbar() {
   try {
-    const health = await api.get("/health");
+    const health = await api.getRaw("/health");
+    const wasOnline = state.ops.health ? state.ops.health.online : null;
     $("health-dot").classList.remove("off");
     $("health-text").textContent = "服务在线";
     $("health-chip").classList.remove("off");
     const navFile = (health && health.navigation ? health.navigation : "").split(/[\\/]/).pop();
-    $("health-chip").textContent = `导航图:${navFile || "已加载"}`;
+    $("health-chip").textContent = `导航图：${navFile || "已加载"}`;
+    state.ops.health = { online: true, navFile: navFile || "已加载" };
+    /* 健康点静态环;仅状态翻转时播一次 dotFlip */
+    if (wasOnline === false) {
+      const dot = $("health-dot");
+      dot.classList.remove("flip");
+      void dot.offsetWidth;
+      dot.classList.add("flip");
+      dot.addEventListener("animationend", () => dot.classList.remove("flip"), { once: true });
+    }
+    renderOpsBand();
     const ws = $("welcome-stats");
     if (ws && !ws.dataset.loaded) {
       ws.dataset.loaded = "1";
       ws.innerHTML = `
-        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-idcard"/></svg></span><div class="hs-txt"><b class="num">4 维</b><span>优先级 · 硬约束 · 软偏好 · 画像</span></div></div>
-        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-elevator"/></svg></span><div class="hs-txt"><b class="num">4 类</b><span>直梯/扶梯/楼梯/拥挤设施建模</span></div></div>
-        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-book"/></svg></span><div class="hs-txt"><b class="num">22 篇</b><span>站内换乘经验语料</span></div></div>
-        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-hub"/></svg></span><div class="hs-txt"><b class="num">2 引擎</b><span>枢纽偏好规划 + 高德真实路线</span></div></div>`;
+        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-idcard"/></svg></span><div class="hs-txt"><b class="num">4 维</b><span>优先级 · 硬约束 · 软偏好 · 画像</span></div></div>
+        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-elevator"/></svg></span><div class="hs-txt"><b class="num">4 类</b><span>直梯/扶梯/楼梯/拥挤设施建模</span></div></div>
+        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-book"/></svg></span><div class="hs-txt"><b class="num">22 篇</b><span>站内换乘经验语料</span></div></div>
+        <div class="hstat"><span class="hs-ico"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#i-hub"/></svg></span><div class="hs-txt"><b class="num">2 引擎</b><span>枢纽偏好规划 + 高德真实路线</span></div></div>`;
     }
   } catch (_) {
+    const wasOnline = state.ops.health ? state.ops.health.online : null;
     $("health-dot").classList.add("off");
     $("health-text").textContent = "服务离线";
     $("health-chip").textContent = "服务离线";
     $("health-chip").classList.add("off");
+    state.ops.health = { online: false, navFile: "" };
+    if (wasOnline === true) {
+      const dot = $("health-dot");
+      dot.classList.remove("flip");
+      void dot.offsetWidth;
+      dot.classList.add("flip");
+      dot.addEventListener("animationend", () => dot.classList.remove("flip"), { once: true });
+    }
+    renderOpsBand();
   }
 
   const status = await api.get("/api/rl/status").catch(() => null);
   if (status) {
+    state.ops.rl = status;
     updatePolicyUI(status);
   }
-  // 侧栏 LLM 模式标注
-  const llmMode = state.llm.preferReal ? "真实适配器" : "Mock";
-  $("side-llm").textContent = `LLM:${llmMode}`;
+  renderOpsBand();
 
   // 授权状态 chip:试用/临期/宽限/授权信息如实展示(取自 /api/settings 的只读状态)
   const settingsState = await api.get("/api/settings").catch(() => null);
+  if (settingsState && settingsState.capabilities) {
+    const real = !!settingsState.capabilities.llm_real;
+    setAiModeBadge(real);
+    $("side-llm").textContent = `LLM:${real ? "真实适配器" : "Mock"}`;
+  } else {
+    $("side-llm").textContent = `LLM:${state.llm.preferReal ? "真实适配器" : "Mock"}`;
+  }
   const licChip = $("lic-chip");
   if (licChip && settingsState && settingsState.license) {
     const lic = settingsState.license;
     licChip.hidden = false;
     licChip.title = lic.message || "";
     if (lic.status === "missing" || lic.status === "invalid") {
-      licChip.textContent = "授权:试用版";
+      licChip.textContent = "授权：试用版";
       licChip.classList.add("off");
     } else if (lic.status === "grace") {
-      licChip.textContent = `授权:宽限 ${-lic.days_left} 天`;
+      licChip.textContent = `授权：宽限 ${-lic.days_left} 天`;
       licChip.classList.remove("off");
     } else if (lic.status === "expiring") {
-      licChip.textContent = `授权:剩 ${lic.days_left} 天`;
+      licChip.textContent = `授权：剩 ${lic.days_left} 天`;
       licChip.classList.remove("off");
     } else {
       licChip.textContent =
         lic.expires_at && lic.expires_at !== "永久"
-          ? `授权:${lic.customer} · ${lic.expires_at}`
-          : `授权:${lic.customer} · 永久`;
+          ? `授权：${lic.customer} · ${lic.expires_at}`
+          : `授权：${lic.customer} · 永久`;
       licChip.classList.remove("off");
     }
   }
 }
 
 function updatePolicyUI(status) {
-  $("policyChip").textContent = `策略:${status.policy_source}`;
+  $("policyChip").textContent = `策略：${status.policy_source}`;
 
   setTick($("kpiPolicy"), status.policy_source);
   setTick($("kpiSteps"), status.latest_step_k ? `${status.latest_step_k}k` : "—");
@@ -852,11 +1407,15 @@ function updatePolicyUI(status) {
     rlBadge.className = `badge ${status.policy_loaded ? "ok" : "warn"}`;
     rlBadge.textContent = status.policy_source;
   }
+  state.ops.rl = status;
+  renderOpsBand();
 }
 
 /* ---------------- 概览 ---------------- */
 
 function initOverview() {
+  renderOnboarding();
+  renderOpsBand();
   $("btnQuickSim").addEventListener("click", () => {
     switchTab("rl");
     $("btnRLSim").click();
@@ -879,11 +1438,51 @@ function initOverview() {
 
 /* ---------------- 枢纽导航 ---------------- */
 
+function landmarkLabelAt(grid, point) {
+  if (!grid || !point) return "";
+  const hit = Object.entries(grid.landmarks || {}).find(([, [x, y]]) => x === point[0] && y === point[1]);
+  return hit ? lmName(hit[0]) : `网格 (${point[0]},${point[1]})`;
+}
+
+/* 右轨站序:起点 → 途经 → 终点(原始坐标折叠在 details.raw) */
+function renderNavStops() {
+  const host = $("navStops");
+  if (!host) return;
+  const grid = state.nav.grid;
+  const items = [];
+  if (state.nav.start) {
+    items.push({ cls: "is-origin", badge: "起点", name: landmarkLabelAt(grid, state.nav.start), coord: state.nav.start });
+  }
+  [...state.nav.via].forEach((key) => {
+    const coord = grid && grid.landmarks ? grid.landmarks[key] : null;
+    items.push({ cls: "is-via", badge: "途经", name: lmName(key), coord });
+  });
+  if (state.nav.goal) {
+    items.push({ cls: "is-dest", badge: "终点", name: landmarkLabelAt(grid, state.nav.goal), coord: state.nav.goal });
+  }
+  host.innerHTML = items
+    .map(
+      (it) => `<li class="stop-item ${it.cls}">
+        <span class="stop-dot" aria-hidden="true"></span>
+        <span class="stop-txt"><b>${esc(it.badge)} · ${esc(it.name)}</b>${it.coord ? `<small>(${it.coord[0]}, ${it.coord[1]})</small>` : ""}</span>
+      </li>`
+    )
+    .join("");
+}
+
+function updateNavStopsIfVisible() {
+  const panel = $("navResult");
+  if (panel && panel.style.display !== "none") renderNavStops();
+}
+
 async function loadGrid() {
   state.nav.grid = await api.get("/api/navigation/grid");
   buildNavControls();
   repaintNav();
-  $("stNav").textContent = state.nav.grid.file ? state.nav.grid.file.split(/[\\/]/).pop() : "已加载";
+  const navName = state.nav.grid.file ? state.nav.grid.file.split(/[\\/]/).pop() : "已加载";
+  $("stNav").textContent = navName;
+  if (state.ops.health) { state.ops.health.navFile = navName; renderOpsBand(); }
+  updateNavStopsIfVisible();
 }
 
 function buildNavControls() {
@@ -894,19 +1493,21 @@ function buildNavControls() {
   $("navStart").innerHTML = `<option value="">— 点击网格选取 —</option>${options}`;
   $("navGoal").innerHTML = `<option value="">— 点击网格选取 —</option>${options}`;
 
-  $("navStart").addEventListener("change", () => {
+  $("navStart").onchange = () => {
     const v = $("navStart").value;
     state.nav.start = v ? v.split(",").map(Number) : null;
     repaintNav();
-  });
-  $("navGoal").addEventListener("change", () => {
+    updateNavStopsIfVisible();
+  };
+  $("navGoal").onchange = () => {
     const v = $("navGoal").value;
     state.nav.goal = v ? v.split(",").map(Number) : null;
     repaintNav();
-  });
+    updateNavStopsIfVisible();
+  };
 
   const viaKeys = Object.keys(grid.landmarks).filter((k) => k.includes("security"));
-  $("viaChips").innerHTML = viaKeys.map((k) => `<button class="chip" data-lm="${esc(k)}">${esc(lmName(k))}</button>`).join("");
+  $("viaChips").innerHTML = viaKeys.map((k) => `<button class="chip" data-lm="${esc(k)}" type="button">${esc(lmName(k))}</button>`).join("");
   $("viaChips")
     .querySelectorAll(".chip")
     .forEach((chip) =>
@@ -915,31 +1516,71 @@ function buildNavControls() {
         if (state.nav.via.has(key)) state.nav.via.delete(key);
         else state.nav.via.add(key);
         chip.classList.toggle("active");
+        updateNavStopsIfVisible();
       })
     );
 }
 
 function repaintNav() {
+  if (!state.nav.grid) return;
   drawGrid($("navCanvas"), state.nav.grid, state.nav);
+}
+
+let routeRaf = 0;
+
+/* 到站环:路线描线抵达终点后播一次(scale .9→1, --dur-3),不常驻 */
+function playArrivalRing(point) {
+  const canvas = $("navCanvas");
+  const grid = state.nav.grid;
+  if (!canvas || !grid || !point || reduceMotion()) return;
+  const rect = canvas.getBoundingClientRect();
+  const host = canvas.parentElement;
+  if (!rect.width || !rect.height || !host) return;
+  const cell = Math.min((rect.width - 30) / grid.width, (rect.height - 30) / grid.height);
+  const ox = (rect.width - cell * grid.width) / 2;
+  const oy = (rect.height - cell * grid.height) / 2;
+  const old = host.querySelector(".arrival-ring");
+  if (old) old.remove();
+  const ring = document.createElement("span");
+  ring.className = "arrival-ring";
+  ring.setAttribute("aria-hidden", "true");
+  const size = Math.max(16, cell * 0.85);
+  ring.style.left = `${canvas.offsetLeft + ox + point[0] * cell + cell / 2}px`;
+  ring.style.top = `${canvas.offsetTop + oy + point[1] * cell + cell / 2}px`;
+  ring.style.width = `${size}px`;
+  ring.style.height = `${size}px`;
+  host.appendChild(ring);
+  const remove = () => { if (ring.isConnected) ring.remove(); };
+  ring.addEventListener("animationend", remove, { once: true });
+  setTimeout(remove, 600);
 }
 
 function animateRoute() {
   const view = state.nav;
+  if (routeRaf) { cancelAnimationFrame(routeRaf); routeRaf = 0; }
+  if (reduceMotion()) { view.progress = 1; repaintNav(); return; }
   view.progress = 0;
   const started = performance.now();
-  const duration = 620;
+  const duration = 560;   // 560ms:与图表描线同一时长语言
   function frame(now) {
     const t = Math.min(1, (now - started) / duration);
     view.progress = 1 - Math.pow(1 - t, 3);   // easeOutCubic:落笔先快后慢
     repaintNav();
-    if (t < 1) requestAnimationFrame(frame);
+    if (t < 1) {
+      routeRaf = requestAnimationFrame(frame);
+    } else {
+      routeRaf = 0;
+      view.progress = 1;
+      repaintNav();
+      playArrivalRing(view.goal);
+    }
   }
-  requestAnimationFrame(frame);
+  routeRaf = requestAnimationFrame(frame);
 }
 
-/* 任意网格画布的描线动画(对话分析卡的小图用);卡片被替换后自动停笔 */
-function animateGridCanvas(canvas, view, duration = 560) {
-  if (reduceMotion()) { view.progress = 1; drawGrid(canvas, state.nav.grid, view); return; }
+/* 任意网格画布的描线动画(枢纽路径示意图用);卡片被替换后自动停笔 */
+function animateGridCanvas(canvas, view, duration = CHART_DRAW_MS) {
+  if (reduceMotion() || !state.nav.grid) { view.progress = 1; if (state.nav.grid) drawGrid(canvas, state.nav.grid, view); return; }
   const t0 = performance.now();
   const frame = (now) => {
     if (!canvas.isConnected) return;
@@ -961,14 +1602,16 @@ function selectPoint(selectEl, point, label) {
   selectEl.value = value;
 }
 
-/* 指针事件 → 网格坐标(点击与悬停准星共用);不在界内返回 null */
+/* 指针事件 → 网格坐标(点击与悬停准星共用);逻辑坐标 = CSS 像素(fitCanvas) */
 function cellFromEvent(event, canvas, grid) {
   const rect = canvas.getBoundingClientRect();
-  const cx = ((event.clientX - rect.left) * canvas.width) / rect.width;
-  const cy = ((event.clientY - rect.top) * canvas.height) / rect.height;
-  const cell = Math.min((canvas.width - 30) / grid.width, (canvas.height - 30) / grid.height);
-  const ox = (canvas.width - cell * grid.width) / 2;
-  const oy = (canvas.height - cell * grid.height) / 2;
+  const W = rect.width;
+  const H = rect.height;
+  const cx = event.clientX - rect.left;
+  const cy = event.clientY - rect.top;
+  const cell = Math.min((W - 30) / grid.width, (H - 30) / grid.height);
+  const ox = (W - cell * grid.width) / 2;
+  const oy = (H - cell * grid.height) / 2;
   const gx = Math.floor((cx - ox) / cell);
   const gy = Math.floor((cy - oy) / cell);
   if (gx < 0 || gy < 0 || gx >= grid.width || gy >= grid.height) return null;
@@ -977,6 +1620,7 @@ function cellFromEvent(event, canvas, grid) {
 
 function initNavigation() {
   const canvas = $("navCanvas");
+  registerCanvas(canvas, repaintNav);
   canvas.style.cursor = "crosshair";
   canvas.addEventListener("click", (event) => {
     const grid = state.nav.grid;
@@ -1002,6 +1646,7 @@ function initNavigation() {
       selectPoint($("navGoal"), point, label);
     }
     repaintNav();
+    updateNavStopsIfVisible();
   });
 
   /* 悬停准星:高亮当前格,拾取起终点的瞄准感(触屏不触发,无副作用) */
@@ -1031,13 +1676,7 @@ function initNavigation() {
     })
   );
 
-  $("btnPlanParams").addEventListener("click", () =>
-    $("plan-params-mask").classList.remove("hidden"));
-  $("btnPlanParamsClose").addEventListener("click", () =>
-    $("plan-params-mask").classList.add("hidden"));
-  $("plan-params-mask").addEventListener("click", (event) => {
-    if (event.target === event.currentTarget) $("plan-params-mask").classList.add("hidden");
-  });
+  /* 规划参数已收为地图上方内联 OD 条(无模态/无 mask 依赖) */
   $("btnNavPlan").addEventListener("click", () =>
     withBusy($("btnNavPlan"), " 规划中", async () => {
       if (!state.nav.start || !state.nav.goal) {
@@ -1055,16 +1694,11 @@ function initNavigation() {
       $("navResult").style.display = "";
       setTick($("navLen"), `${result.length} 格`);
       setTick($("navVia"), state.nav.via.size ? [...state.nav.via].map(lmName).join("、") : "无");
+      renderNavStops();
       showRaw("navRaw", result.route);
       toast(`规划完成：路径长度 ${result.length} 格`);
-      $("plan-params-mask").classList.add("hidden");   // 规划成功即收起参数弹窗,结果看地图左下悬浮卡
     })
   );
-
-  /* Escape 关闭规划参数弹窗(与 cmdk / LLM 面板同一习惯) */
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") $("plan-params-mask").classList.add("hidden");
-  });
 }
 
 /* ---------------- RL 智能体 ---------------- */
@@ -1075,50 +1709,121 @@ async function loadLatestPolicy() {
   return status;
 }
 
-/* 奖励曲线最近一次绘制的数据,供图例悬停高亮重绘 */
+/* 奖励曲线最近一次绘制的数据,供图例高亮/隔离与主题切换重绘 */
 let rewardSeriesCache = [];
+let rewardIsolated = -1;
+
+function rewardChartOpts(animate) {
+  return {
+    animate,
+    xUnit: "样本步",
+    yDecimals: 2,
+    tipDecimals: 3,
+    readoutId: "rewardReadout",
+    emptyText: "暂无 *_env_*.npy 奖励数据（训练后自动出现）\n下一步：运行训练生成奖励序列后点「刷新曲线」",
+    singleText: "数据点不足（仅 1 个采样点） · 继续训练后刷新",
+  };
+}
+
+function renderRewardChart(animate = true) {
+  const canvas = $("rewardCanvas");
+  if (!canvas) return;
+  if (!rewardSeriesCache.length) {
+    drawChartEmpty(canvas, rewardChartOpts(false).emptyText);
+    setChartReadout({ readoutId: "rewardReadout" }, "暂无奖励数据");
+    return;
+  }
+  const active = rewardIsolated >= 0 && rewardSeriesCache[rewardIsolated]
+    ? [rewardSeriesCache[rewardIsolated]]
+    : rewardSeriesCache;
+  drawLineChart(canvas, active, rewardChartOpts(animate));
+}
 
 function highlightRewardSeries(activeIdx) {
+  if (rewardIsolated >= 0) return;
   const canvas = $("rewardCanvas");
   if (!canvas || !rewardSeriesCache.length) return;
   const series = rewardSeriesCache.map((s, i) => (activeIdx === -1 || i === activeIdx
     ? { ...s, width: i === activeIdx ? 3 : 2 }
-    : { ...s, color: "rgba(110,127,160,.22)", width: 1.5 }));
-  drawLineChart(canvas, series, { animate: false });
+    : { ...s, color: cvar("--t4"), width: 1.5 }));
+  drawLineChart(canvas, series, rewardChartOpts(false));
 }
 
 async function refreshRewards() {
   const data = await api.get("/api/rl/rewards");
   const colors = chartColors();
-  const series = (data.series || []).map((s, i) => ({
+  const rawSeries = data.series || [];
+  const series = rawSeries.map((s, i) => ({
     name: s.file.replace(/\.npy$/, ""),
     x: s.x,
     y: s.y,
+    last: s.last,
+    max: s.max,
+    points: s.points,
     color: colors[i % colors.length],
   }));
   const canvas = $("rewardCanvas");
+  const fmt = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(3));
+  const setText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  const badge = $("rewardLatestBadge");
   if (!series.length) {
     rewardSeriesCache = [];
-    drawChartEmpty(canvas, "暂无 *_env_*.npy 奖励数据（训练后自动出现）");
+    rewardIsolated = -1;
+    state.ops.rewards = null;
+    renderOpsBand();
+    drawChartEmpty(canvas, rewardChartOpts(false).emptyText);
     $("rewardLegend").innerHTML = "";
+    ["rewardLatest", "rewardBest", "rewardStep"].forEach((id) => setText(id, "—"));
+    if (badge) badge.classList.add("hidden");
+    setChartReadout({ readoutId: "rewardReadout" }, "暂无奖励数据");
     return;
   }
   rewardSeriesCache = series;
-  drawLineChart(canvas, series);
+  if (rewardIsolated >= series.length) rewardIsolated = -1;
+  /* 摘要取 /api/rl/rewards 既有字段:最新 = 采样最多序列的 last;最佳 = 各序列 max 的最大值;步数 = 最大采样点数 */
+  const latestSeries = rawSeries.reduce((best, s) => (!best || (s.points || 0) >= (best.points || 0) ? s : best), null);
+  const latestVal = latestSeries ? latestSeries.last : null;
+  const finiteMax = rawSeries.map((s) => Number(s.max)).filter((v) => Number.isFinite(v));
+  const bestVal = finiteMax.length ? Math.max(...finiteMax) : null;
+  const maxPoints = Math.max(...rawSeries.map((s) => Number(s.points) || 0));
+  state.ops.rewards = { latest: fmt(latestVal), best: fmt(bestVal), step: maxPoints };
+  renderOpsBand();
+  setText("rewardLatest", fmt(latestVal));
+  setText("rewardBest", fmt(bestVal));
+  setText("rewardStep", maxPoints ? String(maxPoints) : "—");
+  if (badge) {
+    badge.textContent = `最新 ${fmt(latestVal)}`;
+    badge.classList.remove("hidden");
+    badge.style.animation = "none";
+    void badge.offsetWidth;
+    badge.style.animation = "";
+  }
+  renderRewardChart(true);
   $("rewardLegend").innerHTML = series
     .map(
       (s, i) =>
-        `<button class="key legend-key" data-series="${i}" type="button" title="悬停高亮该曲线"><span class="swatch" style="background:${colors[i % colors.length]}"></span>${esc(s.name)}</button>`
+        `<button class="key legend-key${rewardIsolated === i ? " isolated" : ""}" data-series="${i}" type="button" aria-pressed="${rewardIsolated === i}" title="点击隔离该曲线 · 悬停高亮"><span class="swatch" style="background:${colors[i % colors.length]}"></span>${esc(s.name)}</button>`
     )
     .join("");
-  /* 图例悬停高亮对应曲线,移出恢复(多 seed 对比时快速分辨) */
+  /* 图例悬停高亮 + 点选隔离(多 seed 对比时快速分辨) */
   $$("#rewardLegend .legend-key").forEach((key) => {
-    key.addEventListener("mouseenter", () => highlightRewardSeries(Number(key.dataset.series)));
+    const idx = Number(key.dataset.series);
+    key.addEventListener("mouseenter", () => highlightRewardSeries(idx));
     key.addEventListener("mouseleave", () => highlightRewardSeries(-1));
+    key.addEventListener("click", () => {
+      rewardIsolated = rewardIsolated === idx ? -1 : idx;
+      $$("#rewardLegend .legend-key").forEach((k) => {
+        const on = Number(k.dataset.series) === rewardIsolated;
+        k.classList.toggle("isolated", on);
+        k.setAttribute("aria-pressed", String(on));
+      });
+      renderRewardChart(false);
+    });
   });
 }
 
 function initRL() {
+  registerCanvas($("rewardCanvas"), () => renderRewardChart(false));
   $("btnRLRefresh").addEventListener("click", () =>
     withBusy($("btnRLRefresh"), " 刷新中", async () => {
       updatePolicyUI(await api.get("/api/rl/status"));
@@ -1176,6 +1881,7 @@ function initRL() {
       setTick($("simExec"), result.steps_executed);
       setTick($("simPolicy"), result.policy_source);
       setImage("simImage", "simImageFrame", result.image_url);
+      markOnboarding("sim");
       toast(`仿真完成：到达 ${result.agents_arrived}/${result.agents_total}`);
     })
   );
@@ -1232,7 +1938,85 @@ function initFlow() {
 
 /* ---------------- 路线规划 ---------------- */
 
+function renderPlanKbRefs(refs) {
+  const card = $("planKbCard");
+  const host = $("planKbRefs");
+  if (!card || !host) return;
+  const list = Array.isArray(refs) ? refs : [];
+  if (!list.length) {
+    card.style.display = "none";
+    host.innerHTML = "";
+    return;
+  }
+  host.innerHTML = list
+    .map((k) => `<li>《${esc(k.title)}》<span class="muted"> · 相关度 ${esc(k.score)} · ${esc(k.source)}</span></li>`)
+    .join("");
+  card.style.display = "";
+}
+
+function renderPlanResult(result, extra = {}) {
+  $("planEmpty").style.display = "none";
+  $("planResult").style.display = "";
+  setTick($("planDur"), result.duration_sec ? `${Math.round(result.duration_sec / 60)} 分` : "—");
+  setTick($("planCost"), result.cost !== undefined && result.cost !== null ? `${result.cost} 元` : "—");
+  setTick($("planSeg"), result.segments !== undefined ? `${result.segments} 次` : "—");
+  setTick($("planEngineUsed"), `${result.engine === "amap" ? "高德" : "枢纽"} · ${result.od_source || "—"}`);
+  $("planOD").textContent = `${result.origin_text || "起点"} → ${result.destination_text || "终点"}${result.city ? `（${result.city}）` : ""}`;
+  renderPlanProfile(result.profile);
+
+  /* 站序时间线与提醒一律经 esc() 插值,阻断服务端/上游文案的 HTML 注入 */
+  const details = result.details && result.details.length ? result.details : ["暂无分段详情"];
+  $("planDetails").innerHTML = details
+    .map((d) => `<li class="stop-item"><span class="stop-dot" aria-hidden="true"></span><span class="stop-txt">${esc(d)}</span></li>`)
+    .join("");
+  $("planTips").innerHTML = (result.tips || []).map((t) => `<li>${esc(t)}</li>`).join("");
+  showRaw("planRaw", result);
+  renderPlanKbRefs(extra.kb_refs || result.kb_refs || []);
+
+  /* 枢纽内路线:主舞台用 DPR-aware 网格路径画布(chatRouteCanvas)呈现 */
+  const slot = $("chatRouteSlot");
+  if (result.engine === "hub" && Array.isArray(result.route) && result.route.length > 1 && state.nav.grid && slot) {
+    slot.innerHTML = `<div class="canvas-box"><canvas id="chatRouteCanvas" class="chat-route-canvas" width="620" height="290" role="img" aria-label="枢纽路径在网格上的示意图"></canvas></div>`;
+    const canvas = $("chatRouteCanvas");
+    chatRouteView = {
+      route: result.route,
+      start: result.route[0],
+      goal: result.route[result.route.length - 1],
+      progress: 0,
+    };
+    registerCanvas(canvas, () => { if (chatRouteView && state.nav.grid) drawGrid(canvas, state.nav.grid, chatRouteView); });
+    animateGridCanvas(canvas, chatRouteView);
+  } else if (slot) {
+    slot.innerHTML = "";
+    chatRouteView = null;
+  }
+}
+
+/* 对话路线摘要卡「在路线规划展开」:复用 switch_tab 通道带入 route 并滚动到结果 */
+function expandChatRoute(data) {
+  const r = data && data.route;
+  if (!r) return;
+  const result = { ...r, engine: r.engine || "hub", profile: data.profile };
+  renderPlanResult(result, { kb_refs: data.kb_refs || [] });
+  const mapBox = $("planMapBox");
+  if (mapBox) mapBox.style.display = "none";
+  const target = $("planResult");
+  if (target) target.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "start" });
+}
+
+function applySwitchTabAction(action, data) {
+  if (!action || action.type !== "switch_tab") return;
+  const labels = { overview: "概览", plan: "路线规划", navigation: "枢纽导航",
+                   flow: "客流面板", rl: "RL 智能体", reports: "分析报告", settings: "设置" };
+  switchTab(action.tab);
+  toast(`已为你打开「${labels[action.tab] || action.tab}」`);
+  if (action.tab === "plan" && data && data.route) expandChatRoute(data);
+}
+
 function initPlan() {
+  registerCanvas($("planCanvas"), () => {
+    if (polylineCache) drawPolyline($("planCanvas"), polylineCache.coords, polylineCache.labels);
+  });
   document.querySelectorAll("#strategyChips .chip").forEach((chip) => {
     chip.addEventListener("click", () => {
       document.querySelectorAll("#strategyChips .chip").forEach((c) => c.classList.remove("active"));
@@ -1264,19 +2048,7 @@ function initPlan() {
           need_restroom: state.plan.needRestroom || false,
         },
       });
-      $("planEmpty").style.display = "none";
-      $("planResult").style.display = "";
-      setTick($("planDur"), result.duration_sec ? `${Math.round(result.duration_sec / 60)} 分` : "—");
-      setTick($("planCost"), result.cost !== undefined && result.cost !== null ? `${result.cost} 元` : "—");
-      setTick($("planSeg"), result.segments !== undefined ? `${result.segments} 次` : "—");
-      setTick($("planEngineUsed"), `${result.engine === "amap" ? "高德" : "枢纽"} · ${result.od_source}`);
-      $("planOD").textContent = `${result.origin_text} → ${result.destination_text}${result.city ? `（${result.city}）` : ""}`;
-      renderPlanProfile(result.profile);
-
-      const details = result.details && result.details.length ? result.details : ["暂无分段详情"];
-      $("planDetails").innerHTML = details.map((d) => `<li>${d}</li>`).join("");
-      $("planTips").innerHTML = (result.tips || []).map((t) => `<li>${t}</li>`).join("");
-      showRaw("planRaw", result);
+      renderPlanResult(result);
 
       const mapBox = $("planMapBox");
       if (result.engine === "amap" && result.polyline && result.polyline.length > 1) {
@@ -1305,6 +2077,7 @@ function initPlan() {
       } else {
         mapBox.style.display = "none";
       }
+      markOnboarding("plan");
       toast("路线规划完成");
     })
   );
@@ -1382,13 +2155,14 @@ function renderPlanProfile(profile) {
   host.style.display = "";
 }
 
-/* 最近一次对话路线小图的视图,供主题切换重绘(canvas 随分析卡内容替换) */
+/* 最近一次枢纽路径画布的视图,供主题切换重绘(canvas 位于路线规划主舞台) */
 let chatRouteView = null;
 
+/* 对话路线结果 = 行程票摘要卡(OD + 用时/换乘/费用 + 1 条提醒 + 展开入口);
+   不再把整张路线卡与画布塞进 34% 高度的 .chat-analysis */
 function renderChatAnalysis(data) {
   const host = $("chatAnalysis");
   const parts = [];
-
 
   if (data.route_error) {
     parts.push(`<div class="callout warn">路线获取失败：${esc(data.route_error)}</div>`);
@@ -1403,46 +2177,34 @@ function renderChatAnalysis(data) {
     const needs = data.profile && data.profile.summary && data.profile.summary !== "无特殊需求"
       ? `<span class="badge">需求：${esc(data.profile.summary)}</span>`
       : "";
-    const kvBits = [];
-    if (r.duration_sec) kvBits.push(`<span class="item">预计用时<b>${Math.round(r.duration_sec / 60)} 分</b></span>`);
-    if (r.cost !== undefined && r.cost !== null) kvBits.push(`<span class="item">预计费用<b>${esc(r.cost)} 元</b></span>`);
-    if (r.segments !== undefined) kvBits.push(`<span class="item">换乘<b>${r.segments} 次</b></span>`);
-    if (r.meters !== undefined) kvBits.push(`<span class="item">步行距离<b>${r.meters} 米</b></span>`);
+    const dur = r.duration_sec
+      ? `${Math.round(r.duration_sec / 60)} 分`
+      : (r.meters !== undefined ? `步行 ${esc(r.meters)} 米` : "—");
+    const seg = r.segments !== undefined ? `${esc(r.segments)} 次` : "0 次";
+    const cost = r.cost !== undefined && r.cost !== null ? `${esc(r.cost)} 元` : "—";
+    const tip = r.tips && r.tips.length ? r.tips[0] : "请跟随站内引导标识与电子屏指引前往目标检票口。";
     parts.push(`
-      <div class="card">
-        <div class="row" style="justify-content:space-between;margin-bottom:10px">
-          <div>${engineBadge} ${needs}</div>
-          <details class="raw"><summary>原始数据</summary><pre>${JSON.stringify(data, null, 2)
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")}</pre></details>
-        </div>
-        ${kvBits.length ? `<div class="kv" style="margin-bottom:12px">${kvBits.join("")}</div>` : ""}
-        <div class="grid-2">
-          <div>
-            <h3 style="margin-top:0"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-road"/></svg>路线方案</h3>
-            <ol class="list">${(r.details || ["暂无分段详情"]).map((d) => `<li>${esc(d)}</li>`).join("")}</ol>
-            ${r.engine === "hub" && Array.isArray(r.route) && r.route.length > 1 && state.nav.grid
-              ? `<div class="canvas-box"><canvas id="chatRouteCanvas" width="620" height="290" role="img" aria-label="对话路线在枢纽网格上的示意图"></canvas></div>`
-              : ""}
+      <div class="ticket-card">
+        <div class="ticket-main">
+          <div class="row">${engineBadge} ${needs}</div>
+          <div class="ticket-od"><span>${esc(r.origin_text || "起点")}</span><span class="t-arrow">→</span><span>${esc(r.destination_text || "终点")}</span></div>
+          <div class="ticket-meta">
+            <span class="ticket-cell">用时<b>${dur}</b></span>
+            <span class="ticket-cell">换乘<b>${seg}</b></span>
+            <span class="ticket-cell">费用<b>${cost}</b></span>
           </div>
-          <div>
-            <h3 style="margin-top:0"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-bulb"/></svg>出行提醒</h3>
-            <ul class="list">${(r.tips || ["无"]).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
-            ${
-              data.kb_refs && data.kb_refs.length
-                ? `<h3 style="margin-top:16px"><svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#i-book"/></svg>站内换乘经验引用</h3><ul class="list">${data.kb_refs
-                    .map(
-                      (k) =>
-                        `<li>《${esc(k.title)}》<span style="color:var(--t3);font-size:12px"> · 相关度 ${esc(k.score)} · ${esc(k.source)}</span></li>`
-                    )
-                    .join("")}</ul>`
-                : ""
-            }
-          </div>
+          <p class="ticket-tip">${esc(tip)}</p>
         </div>
+        <button class="btn sm ticket-expand" type="button">在路线规划展开</button>
       </div>`);
   } else if (data.od_incomplete) {
     parts.push(`<div class="callout">需要更多信息：告诉我<b>从哪儿出发、到哪儿去</b>(例如「从A口到地铁闸机」),我就能给出完整偏好路线。</div>`);
+  }
+
+  if (data.kb_refs && data.kb_refs.length) {
+    parts.push(`<div class="chat-kb"><span class="chat-profile-label">站内换乘经验</span><ul class="list">${data.kb_refs
+      .map((k) => `<li>《${esc(k.title)}》<span class="muted"> · 相关度 ${esc(k.score)} · ${esc(k.source)}</span></li>`)
+      .join("")}</ul></div>`);
   }
 
   host.innerHTML = parts.join("");
@@ -1451,15 +2213,11 @@ function renderChatAnalysis(data) {
   void host.offsetWidth;
   host.classList.add("ca-in");
 
-  const canvas = $("chatRouteCanvas");
-  if (canvas) {
-    chatRouteView = {
-      route: data.route.route,
-      start: data.route.route[0],
-      goal: data.route.route[data.route.route.length - 1],
-      progress: 0,
-    };
-    animateGridCanvas(canvas, chatRouteView);
+  const expandBtn = host.querySelector(".ticket-expand");
+  if (expandBtn && data.route) {
+    expandBtn.addEventListener("click", () =>
+      applySwitchTabAction({ type: "switch_tab", tab: "plan" }, data)
+    );
   }
 }
 
@@ -1489,11 +2247,9 @@ async function sendChat(message) {
     appendChatMessage("assistant", data.reply);
     renderProfileChips(data.profile);
     renderChatAnalysis(data);
+    markOnboarding("ask");
     if (data.action && data.action.type === "switch_tab") {
-      const labels = { overview: "概览", plan: "路线规划", navigation: "枢纽导航",
-                       flow: "客流面板", rl: "RL 智能体", reports: "分析报告", settings: "设置" };
-      switchTab(data.action.tab);
-      toast(`已为你打开「${labels[data.action.tab] || data.action.tab}」`);
+      applySwitchTabAction(data.action);
     }
   } catch (error) {
     pendingEl.remove();
@@ -1506,7 +2262,11 @@ async function sendChat(message) {
 function initChat() {
   $("btnChatSend").addEventListener("click", () => sendChat());
   $("chatInput").addEventListener("keydown", (event) => {
-    if (event.key === "Enter") sendChat();
+    if (event.key !== "Enter" || event.shiftKey) return;
+    /* 输入法组合态按 Enter 是确认候选词,不能误发送 */
+    if (event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    sendChat();
   });
 
   document.querySelectorAll("#chatExamples .chip").forEach((chip) => {
@@ -1519,38 +2279,145 @@ function initChat() {
     }
     state.chat.sessionId = null;
     $("chatMessages").innerHTML =
-      '<div class="chat-msg assistant">已开启新会话。直接说出您的换乘需求即可,例如:<b>「带老人行李多,优先直梯,去地铁前先上趟卫生间,从A口出发」</b>。</div>';
+      '<div class="chat-msg assistant">已开启新会话。直接说出您的换乘需求即可，例如：<b>「带老人行李多，优先直梯，去地铁前先上趟卫生间，从 A 口出发」</b>。</div>';
     $("chatProfileRow").style.display = "none";
     $("chatAnalysis").innerHTML = "";
     toast("已开启新会话");
   });
 }
 
-/* ---------------- 对话引擎 / 模型微调 面板(弹窗) ---------------- */
+/* ---------------- 统一弹层语义(role=dialog + aria-modal 的焦点陷阱/Escape/归还) ---------------- */
 
-function setLLMPanel(open) {
-  $("llm-panel-mask").classList.toggle("hidden", !open);
+const modalState = { mask: null, panel: null, trigger: null };
+
+function getFocusable(panel) {
+  if (!panel) return [];
+  return $$('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', panel)
+    .filter((el) => !el.hidden && el.getClientRects().length > 0);
+}
+
+function openModal(mask, panel, trigger, initialEl) {
+  modalState.mask = mask;
+  modalState.panel = panel;
+  modalState.trigger = trigger || document.activeElement;
+  mask.classList.remove("hidden");
+  const focusables = getFocusable(panel);
+  const target = initialEl || focusables[0] || panel;
+  if (target && typeof target.focus === "function") target.focus();
+}
+
+function closeModal(restore = true) {
+  if (!modalState.mask) return;
+  const { mask, trigger } = modalState;
+  mask.classList.add("hidden");
+  modalState.mask = null;
+  modalState.panel = null;
+  modalState.trigger = null;
+  if (restore && trigger && trigger.isConnected && typeof trigger.focus === "function") trigger.focus();
+}
+
+/* document 级 Escape + Tab/Shift+Tab 焦点循环(命令面板与对话引擎面板共用) */
+document.addEventListener("keydown", (event) => {
+  if (!modalState.mask) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeModal();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const panel = modalState.panel;
+  const focusables = getFocusable(panel);
+  if (!focusables.length) { event.preventDefault(); return; }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || !panel.contains(active)) { event.preventDefault(); last.focus(); }
+  } else if (active === last || !panel.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+
+/* ---------------- 对话引擎面板(仅状态与切换;模型微调实验区在 RL 视图) ---------------- */
+
+function setLLMPanel(open, trigger) {
+  if (open) {
+    openModal($("llm-panel-mask"), $("llmPanelDialog"), trigger || $("btnDockTools"), $("btnLLMPanelClose"));
+  } else if (modalState.mask === $("llm-panel-mask")) {
+    closeModal();
+  }
 }
 
 function initLLMPanel() {
-  $("btnDockTools").addEventListener("click", () => setLLMPanel(true));
+  $("btnDockTools").addEventListener("click", (event) => setLLMPanel(true, event.currentTarget));
   $("btnLLMPanelClose").addEventListener("click", () => setLLMPanel(false));
   $("llm-panel-mask").addEventListener("click", (event) => {
     if (event.target === event.currentTarget) setLLMPanel(false);
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") setLLMPanel(false);
+}
+
+/* ---------------- LLM 引擎 / 微调实验区 ---------------- */
+
+let ftSeriesCache = null;   // 最近一次微调指标序列,供主题切换重绘
+let ftIsolated = null;      // 微调图例点选隔离: null | "loss" | "bleu4" | "rouge1" | "rougeL"
+
+function ftChartOpts(animate, emptyOverride) {
+  return {
+    animate,
+    xUnit: "epoch",
+    yDecimals: 2,
+    tipDecimals: 3,
+    readoutId: "ftReadout",
+    emptyText: emptyOverride || "暂无微调指标数据 · 点击「生成指标报告」",
+    singleText: "数据点不足 · 增加 Epochs 后重新生成",
+  };
+}
+
+function syncFtLegend() {
+  $$("#ftLegend .legend-key").forEach((key) => {
+    const on = !!ftIsolated && key.dataset.ft === ftIsolated;
+    key.classList.toggle("isolated", on);
+    key.setAttribute("aria-pressed", String(on));
   });
 }
 
-/* ---------------- LLM 引擎 ---------------- */
-
-let ftSeriesCache = null;   // 最近一次微调指标序列,供主题切换重绘
+function renderFtCharts(animate = true) {
+  if (!ftSeriesCache) return;
+  const lossHidden = ftIsolated === "loss";
+  const metricIsolated = !!ftIsolated && ftIsolated !== "loss";
+  const lossSeries = lossHidden ? [] : ftSeriesCache.loss;
+  const metricSeries = metricIsolated
+    ? ftSeriesCache.metric.filter((s) => s.key === ftIsolated)
+    : ftSeriesCache.metric;
+  drawLineChart(
+    $("ftLossCanvas"),
+    lossSeries,
+    lossHidden ? ftChartOpts(animate, "Loss 曲线已隔离隐藏 · 再次点击图例恢复全部") : ftChartOpts(animate)
+  );
+  drawLineChart(
+    $("ftMetricCanvas"),
+    metricSeries,
+    { ...ftChartOpts(animate, metricIsolated ? "" : undefined), yMin: 0, yMax: 1 }
+  );
+}
 
 function initLLM() {
+  registerCanvas($("ftLossCanvas"), () => renderFtCharts(false));
+  registerCanvas($("ftMetricCanvas"), () => renderFtCharts(false));
   $("chipReal").addEventListener("click", () => {
     state.llm.preferReal = !state.llm.preferReal;
     $("chipReal").classList.toggle("active", state.llm.preferReal);
+  });
+
+  $$("#ftLegend .legend-key").forEach((key) => {
+    key.addEventListener("click", () => {
+      if (!ftSeriesCache) return;
+      const k = key.dataset.ft;
+      ftIsolated = ftIsolated === k ? null : k;
+      syncFtLegend();
+      renderFtCharts(false);
+    });
   });
 
   $("btnLLMLoad").addEventListener("click", () =>
@@ -1564,12 +2431,8 @@ function initLLM() {
         realError ? "Mock 回退：" + esc(realError) : state.llm.preferReal ? "真实适配器" : "Mock 适配器"
       }）</div>`;
       $("stLLM").textContent = result.model_id;
-      const modeChip = $("ai-mode-chip");
-      if (modeChip) {
-        const real = state.llm.preferReal && !realError;
-        modeChip.className = `badge ${real ? "ok" : ""}`;
-        modeChip.textContent = real ? "真实端点" : "离线 Mock";
-      }
+      const real = state.llm.preferReal && !realError;
+      setAiModeBadge(real);
       $("side-llm").textContent = `LLM:${realError ? "Mock" : state.llm.preferReal ? result.model_id : "Mock"}`;
       toast(realError ? "真实适配器不可用，已回退 Mock" : "模型已加载", realError ? "err" : "ok");
     })
@@ -1605,18 +2468,19 @@ function initLLM() {
 
       const epochs = result.series.epoch;
       /* 序列留档:主题切换后微调画布按新令牌重绘(repaintThemedCanvases);
-         序列色随明暗主题取色(FT_COLORS),重绘时按 ftColors() 重映射 */
+         序列色随明暗主题取色(ftColors),重绘时按 ftColors() 重映射 */
       const fc = ftColors();
       ftSeriesCache = {
-        loss: [{ x: epochs, y: result.series.loss, color: fc[0] }],
+        loss: [{ name: "Loss", key: "loss", x: epochs, y: result.series.loss, color: fc[0] }],
         metric: [
-          { x: epochs, y: result.series.bleu4, color: fc[1] },
-          { x: epochs, y: result.series.rouge1, color: fc[2] },
-          { x: epochs, y: result.series.rougeL, color: fc[3] },
+          { name: "BLEU-4", key: "bleu4", x: epochs, y: result.series.bleu4, color: fc[1] },
+          { name: "ROUGE-1", key: "rouge1", x: epochs, y: result.series.rouge1, color: fc[2] },
+          { name: "ROUGE-L", key: "rougeL", x: epochs, y: result.series.rougeL, color: fc[3] },
         ],
       };
-      drawLineChart($("ftLossCanvas"), ftSeriesCache.loss);
-      drawLineChart($("ftMetricCanvas"), ftSeriesCache.metric, { yMin: 0, yMax: 1 });
+      ftIsolated = null;
+      syncFtLegend();
+      renderFtCharts(true);
       toast("微调指标报告已生成");
     })
   );
@@ -1624,12 +2488,221 @@ function initLLM() {
 
 /* ---------------- 分析报告 ---------------- */
 
+const REPORT_META = {
+  reward_curve: "奖励曲线",
+  congestion_heatmap: "拥堵热力图",
+  transfer_time_distribution: "换乘时间分布",
+  security_queue_comparison: "安检排队对比",
+  transfer_efficiency_scenarios: "场景效率对比",
+  finetune_metrics: "微调指标",
+  transfer_env_animation: "换乘动图",
+};
+
+/* 既有前后对比类报告(按报告名判定):灯箱内提供可拖拽分屏对比(同一图内两块子图区域)。
+   grid.cols × grid.rows 描述报告图里的子图布局;每个 pane 以 background-size
+   (cols×100)% (rows×100)% 显示整图,再用 background-position 对到 col/row 单格。
+   舞台宽高比必须等于「单格裁剪比例」= (naturalWidth × rows) / (naturalHeight × cols),
+   这样整图被等比缩放到 cols·W × rows·H(无拉伸),单格恰好铺满舞台:
+   - congestion_heatmap: 1×3 三联图(训练前/训练后/变化),取前两格(3 倍宽 → 300% 100%)
+   - security_queue_comparison: 2×1 两行图(北区/南区),取上下两行(2 倍高 → 100% 200%) */
+const REPORT_COMPARE = {
+  congestion_heatmap: {
+    grid: { cols: 3, rows: 1 },
+    a: { label: "训练前", col: 0, row: 0, size: "300% 100%", pos: "0% 50%" },
+    b: { label: "训练后", col: 1, row: 0, size: "300% 100%", pos: "50% 50%" },
+  },
+  security_queue_comparison: {
+    grid: { cols: 1, rows: 2 },
+    a: { label: "北区闸机群", col: 0, row: 0, size: "100% 200%", pos: "50% 0%" },
+    b: { label: "南区闸机群", col: 0, row: 1, size: "100% 200%", pos: "50% 100%" },
+  },
+};
+
+let galleryItems = [];
+let lightboxIndex = 0;
+let lightboxOpener = null;
+let compareSplit = 50;
+let compareDragging = false;
+
+function compareAspectRatio(cfg, img) {
+  const w = img && img.naturalWidth ? img.naturalWidth : 0;
+  const h = img && img.naturalHeight ? img.naturalHeight : 0;
+  if (!w || !h || !cfg || !cfg.grid) return 4 / 3;
+  return (w * cfg.grid.rows) / (h * cfg.grid.cols);
+}
+
+/* 按单格裁剪比例设置舞台宽高(并限制在灯箱/视口内),保证 background 等比缩放不拉伸 */
+function applyCompareLayout(cfg) {
+  const stage = $("lightboxCompare");
+  const img = $("lightboxImg");
+  const host = $("lightboxStage");
+  if (!stage || !cfg) return;
+  const ratio = compareAspectRatio(cfg, img);
+  const availW = Math.max(200, ((host && host.clientWidth) || 900) - 24);
+  const maxH = Math.max(200, Math.min(window.innerHeight * 0.64, 600));
+  let w = availW;
+  let h = w / ratio;
+  if (h > maxH) { h = maxH; w = h * ratio; }
+  stage.style.aspectRatio = String(ratio);
+  stage.style.width = `${w.toFixed(2)}px`;
+  stage.style.height = `${h.toFixed(2)}px`;
+  stage.dataset.compareRatio = ratio.toFixed(4);
+}
+
+function updateCompareVisual() {
+  const stage = $("lightboxCompare");
+  if (!stage || stage.classList.contains("hidden")) return;
+  stage.style.setProperty("--split", `${compareSplit}%`);
+  const divider = $("lightboxCompareDivider");
+  if (divider) divider.setAttribute("aria-valuenow", String(Math.round(compareSplit)));
+}
+
+function closeLightboxCompare() {
+  const cmp = $("lightboxCompare");
+  if (cmp) cmp.classList.add("hidden");
+  const img = $("lightboxImg");
+  if (img) img.style.display = "";
+  const toggle = $("btnLightboxCompareToggle");
+  if (toggle) { toggle.setAttribute("aria-pressed", "false"); toggle.textContent = "分屏对比"; }
+  compareDragging = false;
+}
+
+function toggleLightboxCompare() {
+  const item = galleryItems[lightboxIndex];
+  const cfg = item && REPORT_COMPARE[item.report];
+  const stage = $("lightboxCompare");
+  const img = $("lightboxImg");
+  if (!cfg || !stage) return;
+  if (!stage.classList.contains("hidden")) { closeLightboxCompare(); return; }
+  compareSplit = 50;
+  const bg = `url("${img.src}")`;
+  const paneA = $("lightboxCompareA");
+  const paneB = $("lightboxCompareB");
+  paneA.style.backgroundImage = bg;
+  paneA.style.backgroundSize = cfg.a.size;
+  paneA.style.backgroundPosition = cfg.a.pos;
+  paneB.style.backgroundImage = bg;
+  paneB.style.backgroundSize = cfg.b.size;
+  paneB.style.backgroundPosition = cfg.b.pos;
+  $("lightboxCompareLabelA").textContent = cfg.a.label;
+  $("lightboxCompareLabelB").textContent = cfg.b.label;
+  stage.classList.remove("hidden");
+  if (img) img.style.display = "none";
+  applyCompareLayout(cfg);
+  const toggle = $("btnLightboxCompareToggle");
+  if (toggle) { toggle.setAttribute("aria-pressed", "true"); toggle.textContent = "退出分屏对比"; }
+  updateCompareVisual();
+  const divider = $("lightboxCompareDivider");
+  if (divider) divider.focus();
+}
+
+function renderLightbox() {
+  const item = galleryItems[lightboxIndex];
+  if (!item) return;
+  closeLightboxCompare();
+  const img = $("lightboxImg");
+  img.src = item.src;
+  img.alt = `${item.title} ${item.name}`;
+  $("lightboxTitle").textContent = `${item.title} · ${item.name}`;
+  $("lightboxCount").textContent = `${lightboxIndex + 1} / ${galleryItems.length}`;
+  const toggle = $("btnLightboxCompareToggle");
+  const hasCompare = !!REPORT_COMPARE[item.report];
+  toggle.hidden = !hasCompare;
+  toggle.classList.toggle("hidden", !hasCompare);
+}
+
+function lightboxStep(delta) {
+  if (galleryItems.length < 2) return;
+  lightboxIndex = (lightboxIndex + delta + galleryItems.length) % galleryItems.length;
+  renderLightbox();
+}
+
+function openLightbox(index, opener) {
+  if (!galleryItems.length) return;
+  lightboxIndex = ((index % galleryItems.length) + galleryItems.length) % galleryItems.length;
+  lightboxOpener = opener || document.activeElement;
+  renderLightbox();
+  const dialog = $("reportLightbox");
+  if (typeof dialog.showModal === "function") {
+    if (!dialog.open) dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+  $("btnLightboxClose").focus();
+}
+
+function closeLightbox() {
+  const dialog = $("reportLightbox");
+  if (typeof dialog.close === "function" && dialog.open) dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+function initLightbox() {
+  const dialog = $("reportLightbox");
+  if (!dialog) return;
+  $("btnLightboxClose").addEventListener("click", () => closeLightbox());
+  $("btnLightboxPrev").addEventListener("click", () => lightboxStep(-1));
+  $("btnLightboxNext").addEventListener("click", () => lightboxStep(1));
+  $("btnLightboxCompareToggle").addEventListener("click", () => toggleLightboxCompare());
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) closeLightbox();
+  });
+  dialog.addEventListener("close", () => {
+    closeLightboxCompare();
+    if (lightboxOpener && lightboxOpener.isConnected) lightboxOpener.focus();
+  });
+  dialog.addEventListener("keydown", (event) => {
+    if (event.target === $("lightboxCompareDivider")) return;
+    if (event.key === "ArrowLeft") { event.preventDefault(); lightboxStep(-1); }
+    else if (event.key === "ArrowRight") { event.preventDefault(); lightboxStep(1); }
+    else if (event.key === "Escape") closeLightbox();
+  });
+  const stage = $("lightboxCompare");
+  const divider = $("lightboxCompareDivider");
+  const setSplitFromClientX = (clientX) => {
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width) return;
+    compareSplit = Math.max(5, Math.min(95, ((clientX - rect.left) / rect.width) * 100));
+    updateCompareVisual();
+  };
+  divider.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    compareDragging = true;
+    try { divider.setPointerCapture(event.pointerId); } catch (_) { /* 忽略 */ }
+    setSplitFromClientX(event.clientX);
+  });
+  stage.addEventListener("pointermove", (event) => {
+    if (compareDragging) setSplitFromClientX(event.clientX);
+  });
+  const endDrag = () => { compareDragging = false; };
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+  divider.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    event.stopPropagation();
+    compareSplit = Math.max(5, Math.min(95, compareSplit + (event.key === "ArrowRight" ? 5 : -5)));
+    updateCompareVisual();
+  });
+  /* 图片晚于点击加载完成 / 窗口尺寸变化时,按单格裁剪比例重算舞台尺寸 */
+  $("lightboxImg").addEventListener("load", () => {
+    const item = galleryItems[lightboxIndex];
+    const cfg = item && REPORT_COMPARE[item.report];
+    if (cfg && !stage.classList.contains("hidden")) applyCompareLayout(cfg);
+  });
+  window.addEventListener("resize", () => {
+    const item = galleryItems[lightboxIndex];
+    const cfg = item && REPORT_COMPARE[item.report];
+    if (cfg && !stage.classList.contains("hidden")) applyCompareLayout(cfg);
+  });
+}
+
 function initReports() {
   $("btnReportsAll").addEventListener("click", () =>
     withBusy($("btnReportsAll"), " 运行中", async () => {
       $("reportProgress").textContent = "运行中…";
       document.querySelectorAll("#reportBody .rstate").forEach((td) => {
-        td.innerHTML = '<span class="badge">运行中</span>';
+        td.innerHTML = '<span class="badge"><span class="spinner-inline"></span>运行中</span>';
       });
       const result = await api.post("/api/features/run_existing", {});
       const reports = result.reports || {};
@@ -1639,12 +2712,15 @@ function initReports() {
         const row = document.querySelector(`#reportBody tr[data-r="${name}"] .rstate`);
         if (report.ok) okCount += 1;
         if (row) {
+          /* spinner → 徽章 180ms 交叉(--dur-2),徽章挂 stateIn 一次性入场 */
           row.innerHTML = report.ok
             ? `<span class="badge ok">完成 · ${report.files.length} 文件</span>`
             : `<span class="badge warn" title="${esc(report.error || "")}">失败</span>`;
         }
         (report.files || []).forEach((f) => {
-          if (/\.(png|gif)$/i.test(f)) images.push(f);
+          if (/\.(png|gif)$/i.test(f)) {
+            images.push({ file: f, report: name, title: REPORT_META[name] || name });
+          }
         });
       });
       const total = Object.keys(reports).length;
@@ -1652,18 +2728,21 @@ function initReports() {
       $("reportProgress").textContent = `${okCount}/${total} 报告完成`;
 
       const gallery = $("gallery");
-      if (images.length) {
+      galleryItems = images.map((item) => {
+        const name = item.file.split(/[\\/]/).pop();
+        return { ...item, name, src: `/outputs/${encodeURIComponent(name)}?t=${Date.now()}` };
+      });
+      if (galleryItems.length) {
         $("galleryEmpty").style.display = "none";
         gallery.style.display = "";
-        gallery.innerHTML = images
-          .map((f, i) => {
-            const name = f.split(/[\\/]/).pop();
-            return `<figure class="output-frame show" style="margin:0;--gi:${i}"><img src="/outputs/${esc(name)}?t=${Date.now()}" loading="lazy" title="点击放大查看" alt="${esc(name)}" tabindex="0" role="button" aria-label="放大查看 ${esc(name)}" /><figcaption>${esc(name)}</figcaption></figure>`;
-          })
+        gallery.innerHTML = galleryItems
+          .map((item, i) =>
+            `<figure class="output-frame show" style="margin:0;--gi:${i}"><img src="${esc(item.src)}" loading="lazy" title="点击放大查看" alt="${esc(item.title)} ${esc(item.name)}" tabindex="0" role="button" aria-label="放大查看 ${esc(item.name)}" /><figcaption><b>${esc(item.title)}</b><span>${esc(item.name)}</span></figcaption></figure>`
+          )
           .join("");
-        /* 画廊图点击放大:新标签页打开原图(轻量,不引入 lightbox 依赖);Enter/Space 同效 */
-        $$("#gallery img").forEach((img) => {
-          const open = () => window.open(img.src, "_blank");
+        /* 画廊图点击/Enter/Space 打开原生 dialog 灯箱(←/→ 切换,Esc 关闭并归还焦点) */
+        $$("#gallery img").forEach((img, i) => {
+          const open = () => openLightbox(i, img);
           img.addEventListener("click", open);
           img.addEventListener("keydown", (e) => {
             if (e.key === "Enter" || e.key === " ") {
@@ -1674,6 +2753,7 @@ function initReports() {
           bindImgFade(img);
         });
       }
+      markOnboarding("reports");
       toast(`报告完成：${okCount}/${total}`);
     })
   );
@@ -1696,13 +2776,17 @@ function settingsStatusBadge(state) {
   $("settingsFlag").classList.toggle("hidden", state.missing.length === 0);
 }
 
+function formatMaskedValue(masked) {
+  return String(masked ?? "").replace(/\*\*\*\(长度 (\d+)\)/, "***（长度 $1）");
+}
+
 function settingRowHtml(item) {
   const badge = item.configured
     ? `<span class="badge ok">已配置</span>`
     : `<span class="badge ${item.required ? "warn" : ""}">未配置</span>`;
   const reused = item.reused_from ? `<span class="badge info">复用 ${esc(item.reused_from)}</span>` : "";
   const placeholder = item.configured
-    ? `当前 ${esc(item.value_masked)} · 留空表示不修改`
+    ? `当前 ${esc(formatMaskedValue(item.value_masked))} · 留空表示不修改`
     : item.default
       ? `留空则用默认值 ${esc(item.default)}`
       : "留空则该项走降级链路";
@@ -1739,10 +2823,13 @@ function renderSettings(state) {
     `写入目标：${state.env_file}` + (state.env_file_exists ? "" : "（尚不存在，保存时自动创建）") + ` · 模板见 ${state.template_file}`;
 
   const caps = state.capabilities;
+  setAiModeBadge(!!caps.llm_real);
+  const sideLlm = $("side-llm");
+  if (sideLlm) sideLlm.textContent = `LLM:${caps.llm_real ? "真实适配器" : "Mock"}`;
   $("settingsFallbackBody").innerHTML = [
     fallbackRowHtml("LLM 对话 / 需求解析", caps.llm_real, "真实 OpenAI 兼容适配器", "Mock 确定性模板（规则解析仍生效）"),
     fallbackRowHtml("地图底图", caps.amap_map, "高德 JS API 真实底图", "Canvas 离线折线示意"),
-    fallbackRowHtml("路线规划", caps.amap_plan, "高德真实路线 + 枢纽内规划", "内置枢纽引擎（偏好感知 A* + RL）"),
+    fallbackRowHtml("路线规划", caps.amap_plan, "高德路线 + 枢纽规划", "内置枢纽引擎（偏好感知 A* + RL）"),
   ].join("");
 
   const notes = [];
@@ -1863,7 +2950,7 @@ function enterFloat(cx, cy, opts = {}) {
   floatState.mode = "bubble";
   const dock = $("chatDock");
   dock.classList.add("float", "float-bubble", "spawning");
-  setTimeout(() => dock.classList.remove("spawning"), 300);
+  onceAnimationEnd(dock, "bubbleSpawn", FLOAT_MS.spawn, () => dock.classList.remove("spawning"));
   setDockOpen(false);
   setFloatPos(cx - 28, cy - 28, true);
   persistFloatMode(true);
@@ -1901,7 +2988,7 @@ function expandFloatPanel(immediate = false) {
   dock.style.transformOrigin = `${floatState.bx + 28 - px}px ${floatState.by + 28 - py}px`;
   if (!immediate) {
     dock.classList.add("morphing");
-    setTimeout(() => dock.classList.remove("morphing"), 360);
+    onceAnimationEnd(dock, "floatPop", FLOAT_MS.morph, () => dock.classList.remove("morphing"));
   }
   setDockOpen(true);
 }
@@ -1913,16 +3000,16 @@ function collapseFloatToBubble() {
   const fr = dock.getBoundingClientRect();
   dock.style.transformOrigin = `${fr.width - 28}px ${fr.height - 28}px`;
   dock.classList.add("collapsing");
-  setTimeout(() => {
+  onceAnimationEnd(dock, "floatShrink", FLOAT_MS.collapse, () => {
     dock.classList.remove("float-panel", "collapsing");
     dock.classList.add("float-bubble", "settling");
     floatState.mode = "bubble";
     dock.style.transformOrigin = "";
     setFloatPos(fr.right - 56, fr.bottom - 56, true);
-    setTimeout(() => dock.classList.remove("settling"), 300);
+    onceAnimationEnd(dock, "bubbleSettle", FLOAT_MS.settle, () => dock.classList.remove("settling"));
     setDockOpen(false);
     floatBusy = false;
-  }, 250);
+  });
 }
 
 function initFloatDrag() {
@@ -2008,16 +3095,16 @@ function magnetDock() {
   if (floatState.mode === "bubble") {
     dock.classList.add("gliding");                                 // 悬浮球滑向底部中央
     setFloatPos((innerWidth - 56) / 2, innerHeight - 76, false);
-    setTimeout(() => {
+    onceTransitionEnd(dock, "left", FLOAT_MS.gliding, () => {
       dock.classList.remove("gliding");
       exitFloat();
       dock.classList.add("redocking");
-      setTimeout(() => dock.classList.remove("redocking"), 340);
-    }, 250);
+      onceAnimationEnd(dock, "dockBarIn", FLOAT_MS.redock, () => dock.classList.remove("redocking"));
+    });
   } else {
     exitFloat();                                                   // 面板直接落回底栏
     dock.classList.add("redocking");
-    setTimeout(() => dock.classList.remove("redocking"), 340);
+    onceAnimationEnd(dock, "dockBarIn", FLOAT_MS.redock, () => dock.classList.remove("redocking"));
   }
 }
 
@@ -2054,11 +3141,11 @@ function initChatDock() {
       const dock = $("chatDock");
       dock.style.transformOrigin = "50% 100%";
       dock.classList.add("docking-out");
-      setTimeout(() => {
+      onceAnimationEnd(dock, "floatDockOut", FLOAT_MS.dockOut, () => {
         exitFloat();
         dock.classList.add("redocking");
-        setTimeout(() => { dock.classList.remove("redocking"); floatBusy = false; }, 340);
-      }, 240);
+        onceAnimationEnd(dock, "dockBarIn", FLOAT_MS.redock, () => { dock.classList.remove("redocking"); floatBusy = false; });
+      });
     }
   });
   $("chatInput").addEventListener("focus", () => { if ($("chatDockBody").hidden) setDockOpen(true); });
@@ -2107,6 +3194,9 @@ function initDockResize() {
 function setSideCollapsed(collapsed) {
   $("app").classList.toggle("side-collapsed", collapsed);
   try { localStorage.setItem("zsx_side_collapsed", collapsed ? "1" : "0"); } catch (_) { /* 忽略 */ }
+  /* 分组标签显隐与侧栏宽度过渡都会改变当前项 rect，立刻与下一帧各校准一次 */
+  moveNavPill(true);
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => moveNavPill(true));
 }
 
 function initSideToggle() {
@@ -2117,64 +3207,136 @@ function initSideToggle() {
     setSideCollapsed(!$("app").classList.contains("side-collapsed")));
 }
 
-/* ---------------- 命令面板(Ctrl/⌘+K) ---------------- */
+/* ---------------- 命令面板(Ctrl/⌘+K):分组 / 高亮 / dialog 焦点语义 ---------------- */
 
 let cmdkItems = [];
+let cmdkFiltered = [];
 let cmdkSel = 0;
+let cmdkTrigger = null;
+const CMDK_GROUPS = ["页面", "命令", "常用问法", "最近"];
+const CMDK_EXAMPLES = [
+  "带老人行李多,优先直梯,去地铁前先上趟卫生间,从A口出发",
+  "我现在赶时间,从A口经主安检到高铁闸机,少走楼梯",
+  "轮椅乘客从B口去公交站,怎么走方便?",
+  "从深圳北站到宝安机场,赶时间",
+];
+
+function highlightText(text, kw) {
+  const raw = String(text ?? "");
+  if (!kw) return esc(raw);
+  const idx = raw.toLowerCase().indexOf(kw);
+  if (idx < 0) return esc(raw);
+  return `${esc(raw.slice(0, idx))}<mark>${esc(raw.slice(idx, idx + kw.length))}</mark>${esc(raw.slice(idx + kw.length))}`;
+}
 
 async function cmdkActions() {
   /* 图标与全站 sprite 体系统一(不再用 emoji);新增 symbol 时 icons.svg 需升版本号 */
-  const ico = (id) => `<svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.0#${id}"/></svg>`;
-  const navs = [
-    ["overview", "概览", "i-overview"],
-    ["plan", "路线规划", "i-plan"],
-    ["navigation", "枢纽导航", "i-hub"],
-    ["flow", "客流面板", "i-flow"],
-    ["rl", "RL 智能体", "i-rl"],
-    ["reports", "分析报告", "i-reports"],
-    ["settings", "设置（密钥配置）", "i-sliders"],
-  ].map(([tab, label, iconId]) => ({
-    ico: ico(iconId), label, cat: "页面",
-    run: () => { if ($("app").classList.contains("hidden")) enterApp(); switchTab(tab); },
-  }));
+  const ico = (id) => `<svg class="ic" aria-hidden="true"><use href="/static/assets/icons.svg?v=6.1#${id}"/></svg>`;
+  const navs = TAB_ORDER.map((tab, i) => {
+    const label = tab === "settings" ? "设置（密钥配置）" : (TITLES[tab] ? TITLES[tab][0] : tab);
+    const iconId = TAB_ICONS[tab] || "i-overview";
+    const recentEntry = { key: `tab:${tab}`, type: "tab", tab, label, iconId };
+    return {
+      ico: ico(iconId), label, cat: "页面", group: "页面", hint: `Alt+${i + 1}`, key: `tab:${tab}`, recent: recentEntry,
+      run: () => { if ($("app").classList.contains("hidden")) enterApp(); switchTab(tab); },
+    };
+  });
   const cmds = [
-    { ico: ico("i-chat"), label: "智能换乘助手(底部对话)", cat: "命令",
+    { ico: ico("i-chat"), label: "智能换乘助手(底部对话)", cat: "命令", group: "命令", hint: "打开 Dock",
       run: () => { if ($("app").classList.contains("hidden")) enterApp(); setDockOpen(true); $("chatInput").focus(); } },
-    { ico: ico("i-moon"), label: "切换明暗主题", cat: "命令",
+    { ico: ico("i-moon"), label: "切换明暗主题", cat: "命令", group: "命令", hint: "夜间 / 白昼",
       run: () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark") },
-    { ico: ico("i-download"), label: "加载最新策略权重", cat: "命令",
+    { ico: ico("i-download"), label: "加载最新策略权重", cat: "命令", group: "命令", hint: "RL",
       run: () => { if ($("app").classList.contains("hidden")) enterApp(); switchTab("rl"); setTimeout(() => $("btnRLPolicy").click(), 250); } },
-    { ico: ico("i-reports"), label: "运行全部报告", cat: "命令",
+    { ico: ico("i-reports"), label: "运行全部报告", cat: "命令", group: "命令", hint: "报告",
       run: () => { if ($("app").classList.contains("hidden")) enterApp(); switchTab("reports"); setTimeout(() => $("btnReportsAll").click(), 250); } },
-    { ico: ico("i-phone"), label: "打开移动端 PWA", cat: "命令", run: () => window.open("/mobile", "_blank") },
+    { ico: ico("i-phone"), label: "打开移动端 PWA", cat: "命令", group: "命令", hint: "新窗口",
+      run: () => window.open("/mobile", "_blank") },
   ];
-  return [...navs, ...cmds];
+  const examples = CMDK_EXAMPLES.map((q, i) => ({
+    ico: ico("i-chat"), label: q, cat: "常用问法", group: "常用问法", hint: "Enter 发送", key: `ask:${i}`,
+    run: () => {
+      if ($("app").classList.contains("hidden")) enterApp();
+      setDockOpen(true);
+      sendChat(q);
+    },
+  }));
+  const recent = loadRecent().map((r) => ({
+    ico: ico(r.iconId || "i-overview"), label: r.label || r.tab || "最近访问", cat: "最近", group: "最近", hint: "最近访问", key: r.key,
+    run: () => {
+      if ($("app").classList.contains("hidden")) enterApp();
+      if (r.tab) switchTab(r.tab);
+    },
+  }));
+  return [...recent, ...navs, ...cmds, ...examples];
+}
+
+function syncCmdkSel() {
+  const host = $("cmdk-list");
+  const items = $$(".cmdk-item", host);
+  items.forEach((el, i) => {
+    const on = i === cmdkSel;
+    el.classList.toggle("sel", on);
+    el.setAttribute("aria-selected", String(on));
+  });
+  const input = $("cmdk-input");
+  const active = items[cmdkSel];
+  if (active) {
+    input.setAttribute("aria-activedescendant", active.id);
+    active.scrollIntoView({ block: "nearest" });
+  } else {
+    input.setAttribute("aria-activedescendant", "");
+  }
 }
 
 function renderCmdk(q = "") {
   const kw = q.trim().toLowerCase();
-  const list = cmdkItems.filter((it) => !kw
-    || it.label.toLowerCase().includes(kw) || it.cat.toLowerCase().includes(kw));
+  const match = (it) => !kw
+    || it.label.toLowerCase().includes(kw)
+    || it.group.toLowerCase().includes(kw)
+    || (it.hint || "").toLowerCase().includes(kw);
+  const filtered = cmdkItems.filter(match);
+  const grouped = CMDK_GROUPS
+    .map((g) => ({ g, items: filtered.filter((it) => it.group === g) }))
+    .filter((x) => x.items.length);
+  cmdkFiltered = grouped.flatMap((x) => x.items);
   cmdkSel = 0;
   const host = $("cmdk-list");
-  host._filtered = list;
-  host.innerHTML = list.length ? list.map((it, i) => `
-    <div class="cmdk-item ${i === cmdkSel ? "sel" : ""}" data-i="${cmdkItems.indexOf(it)}">
-      <span class="ck-ico">${it.ico}</span>${esc(it.label)}<small>${esc(it.cat)}</small>
-    </div>`).join("") : `<div class="cmdk-empty">没有匹配项</div>`;
-  $$(".cmdk-item", host).forEach((el) =>
-    el.addEventListener("click", () => runCmdkItem(Number(el.dataset.i))));
+  if (!cmdkFiltered.length) {
+    host.innerHTML = `<div class="cmdk-empty">没有匹配项</div>`;
+    $("cmdk-input").setAttribute("aria-activedescendant", "");
+    return;
+  }
+  let flat = 0;
+  host.innerHTML = grouped
+    .map((x) => {
+      const rows = x.items
+        .map((it) => {
+          const i = flat++;
+          return `<div class="cmdk-item ${i === cmdkSel ? "sel" : ""}" id="cmdk-opt-${i}" role="option" aria-selected="${i === cmdkSel}" data-i="${i}">
+            <span class="ck-ico">${it.ico}</span><span class="ck-label">${highlightText(it.label, kw)}</span><small>${esc(it.hint || x.g)}</small>
+          </div>`;
+        })
+        .join("");
+      return `<div class="cmdk-group-label" role="presentation">${esc(x.g)}</div>${rows}`;
+    })
+    .join("");
+  $$(".cmdk-item", host).forEach((el) => el.addEventListener("click", () => runCmdkItem(Number(el.dataset.i))));
+  syncCmdkSel();
 }
 
 function runCmdkItem(i) {
-  const item = cmdkItems[i];
+  const item = cmdkFiltered[i];
   if (!item) return;
+  if (item.recent) pushRecent(item.recent);
   closeCmdk();
   item.run();
 }
 
-function openCmdk() {
-  $("cmdk-mask").classList.remove("hidden");
+function openCmdk(trigger) {
+  if (!$("cmdk-mask").classList.contains("hidden")) return;
+  cmdkTrigger = trigger || document.activeElement;
+  openModal($("cmdk-mask"), $("cmdk-dialog"), cmdkTrigger, $("cmdk-input"));
   const input = $("cmdk-input");
   input.value = "";
   cmdkActions().then((items) => {
@@ -2185,37 +3347,42 @@ function openCmdk() {
 }
 
 function closeCmdk() {
-  $("cmdk-mask").classList.add("hidden");
+  if (modalState.mask === $("cmdk-mask")) closeModal();
+  else $("cmdk-mask").classList.add("hidden");
 }
 
 function initCmdk() {
   $("cmdk-input").addEventListener("input", (e) => renderCmdk(e.target.value));
   $("cmdk-input").addEventListener("keydown", (e) => {
-    const host = $("cmdk-list");
-    const list = host._filtered || cmdkItems;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      if (!list.length) return;
-      cmdkSel = (cmdkSel + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length;
-      const items = $$(".cmdk-item", host);
-      items.forEach((el, i) => el.classList.toggle("sel", i === cmdkSel));
-      if (items[cmdkSel]) items[cmdkSel].scrollIntoView({ block: "nearest" });
+      if (!cmdkFiltered.length) return;
+      cmdkSel = (cmdkSel + (e.key === "ArrowDown" ? 1 : cmdkFiltered.length - 1)) % cmdkFiltered.length;
+      syncCmdkSel();
     } else if (e.key === "Enter") {
-      const item = list[cmdkSel];
-      if (item) { closeCmdk(); item.run(); }
-    } else if (e.key === "Escape") {
-      closeCmdk();
+      if (cmdkFiltered[cmdkSel]) runCmdkItem(cmdkSel);
     }
   });
+  $("btnCmdkClose").addEventListener("click", closeCmdk);
   $("cmdk-mask").addEventListener("click", (e) => {
     if (e.target === $("cmdk-mask")) closeCmdk();
   });
+  $("btnDockCmdk").addEventListener("click", (e) => openCmdk(e.currentTarget));
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      if ($("cmdk-mask").classList.contains("hidden")) openCmdk();
+      if ($("cmdk-mask").classList.contains("hidden")) openCmdk(document.activeElement);
       else closeCmdk();
     }
+  });
+  /* "/" 快捷打开命令面板:输入框/文本域聚焦或输入法组合中不触发 */
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.isComposing || e.keyCode === 229 || isEditableTarget(e.target)) return;
+    if (!$("cmdk-mask").classList.contains("hidden")) return;
+    if ($("app").classList.contains("hidden")) return;
+    e.preventDefault();
+    openCmdk(document.activeElement);
   });
 }
 
@@ -2234,6 +3401,7 @@ function initAppOnce() {
   initChat();
   initLLM();
   initReports();
+  initLightbox();
   initSettings();
   initChatDock();
   initSideToggle();
@@ -2249,7 +3417,14 @@ function initAppOnce() {
   (async () => {
     const kpiIds = ["kpiPolicy", "kpiSteps", "kpiCheckpoints", "kpiRewards"];
     const skeletonTimer = setTimeout(() => {
-      kpiIds.forEach((id) => { const el = $(id); el.textContent = ""; el.classList.add("skeleton"); });
+      kpiIds.forEach((id) => {
+        const el = $(id);
+        /* 已先到站的值不退回骨架占位,避免慢请求下被定时器清空 */
+        if (!el.textContent || el.textContent === "—") {
+          el.textContent = "";
+          el.classList.add("skeleton");
+        }
+      });
     }, 300);
     const clearSkeleton = (refill) => {
       clearTimeout(skeletonTimer);
@@ -2297,6 +3472,16 @@ function boot() {
       topbar.classList.toggle("scrolled", scrollArea.scrollTop > 8);
     }, { passive: true });
   }
+  /* Alt+1..7 直达视图:输入/文本框聚焦或输入法组合中不触发(避免抢输入) */
+  document.addEventListener("keydown", (event) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!$("app") || $("app").classList.contains("hidden")) return;
+    const idx = Number(event.key);
+    if (!Number.isInteger(idx) || idx < 1 || idx > TAB_ORDER.length) return;
+    if (event.isComposing || event.keyCode === 229 || isEditableTarget(event.target)) return;
+    event.preventDefault();
+    switchTab(TAB_ORDER[idx - 1]);
+  });
 }
 
 /* 欢迎页下半屏内容滚动显现:只播一次,进过视口即标记,不打扰回读 */

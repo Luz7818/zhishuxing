@@ -47,7 +47,7 @@
 - **乘客端** `http://<IP>:7860/mobile`：免登录。PWA「安装」需要 HTTPS——纯 HTTP 内网先
   用浏览器书签/添加到主屏幕，HTTPS 由前置反代终止后自动恢复安装能力；
 - 生产建议：compose 的 `ports` 收窄为 `"127.0.0.1:7860:7860"`，由本机 Nginx 反代 + HTTPS 对外
-  （参考 [DEPLOY.md](DEPLOY.md) 路线 B 的 Nginx 配置）。
+  （反代限流样例见 [DEPLOY.md](DEPLOY.md) 的「请求预算与限流」一节）。
 
 ## 安全模型（照 `src/zhishuxing/webapp/auth.py` 实现，不要凭印象改）
 

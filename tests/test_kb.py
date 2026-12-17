@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
+from zhishuxing import config as cfg
 from zhishuxing.llm.kb import TransferKB, ingest_directory
 
 
@@ -90,3 +93,29 @@ def test_load_default_kb_from_project_corpus():
     hits = kb.search("优先直梯 行李", hub="shenzhen_north", top_k=3)
     assert hits
     assert all(hit["doc"]["hub"] == "shenzhen_north" for hit in hits)
+
+
+def test_load_for_hub_isolates_corpora(tmp_path):
+    """多枢纽共享同一 corpus.jsonl 时,load_for_hub 只保留对应 hub 的文档。"""
+    src = _make_source(tmp_path)
+    out = tmp_path / "corpus.jsonl"
+    ingest_directory(src, out, hub="hub_a")
+    ingest_directory(src, out, hub="hub_b")
+
+    kb_a = TransferKB.load_for_hub("hub_a", out)
+    kb_b = TransferKB.load_for_hub("hub_b", out)
+    assert len(kb_a) == len(kb_b) > 0
+    hits_a = kb_a.search("卫生间")
+    hits_b = kb_b.search("直梯")
+    assert hits_a and all(hit["doc"]["hub"] == "hub_a" for hit in hits_a)
+    assert hits_b and all(hit["doc"]["hub"] == "hub_b" for hit in hits_b)
+    assert len(TransferKB.load_for_hub("missing_hub", out)) == 0
+    assert len(TransferKB.load_for_hub("hub_a", tmp_path / "missing.jsonl")) == 0
+
+
+def test_kb_sources_dir_resolves_per_hub_and_rejects_traversal():
+    assert cfg.paths.kb_sources_dir().name == "shenzhen_north"
+    assert cfg.paths.kb_sources_dir("east_hub").name == "east_hub"
+    for bad in ("../evil", "a/b", "", "hub id"):
+        with pytest.raises(ValueError):
+            cfg.paths.kb_sources_dir(bad)

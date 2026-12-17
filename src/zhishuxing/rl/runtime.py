@@ -118,20 +118,32 @@ class MADDPGRuntime:
 
     # ------------------------------------------------------------------ 策略加载与推理
 
+    def _resolve_checkpoint_dir(self, checkpoint_dir: Optional[str]) -> Path:
+        """解析加载目录并限制在模型根目录之内(拒绝绝对越界与 .. 穿越)。"""
+        if not checkpoint_dir:
+            return self.model_dir
+        if not isinstance(checkpoint_dir, str):
+            raise ValueError("checkpoint_dir 应为字符串路径")
+        base = self.model_dir.resolve()
+        raw = Path(checkpoint_dir)
+        candidate = (raw if raw.is_absolute() else base / raw).resolve()
+        if candidate != base and base not in candidate.parents:
+            raise ValueError("checkpoint_dir 必须位于模型目录内")
+        return candidate
+
     def load_policy(self, checkpoint_dir: Optional[str] = None) -> Dict:
         self.load_error = ""
-        model_dir = Path(checkpoint_dir) if checkpoint_dir else self.model_dir
+        model_dir = self._resolve_checkpoint_dir(checkpoint_dir)
         checkpoints = self._scan_checkpoints(model_dir)
-        # 让 get_status 反映本次实际加载来源
+        # checkpoints 反映本次实际加载来源;self.model_dir 始终保持配置根目录不变
         self.checkpoints = checkpoints
-        self.model_dir = model_dir
 
         if not checkpoints:
             self._actors = []
             self._obs_dims = []
             self.policy_loaded = False
             self.policy_source = "启发式回退"
-            self.load_error = f"未找到 MADDPG actor 权重（{model_dir}/**/{ENV_NAME} 命名格式 .pth）"
+            self.load_error = f"未找到 MADDPG actor 权重（{ENV_NAME} 命名格式 .pth）"
             return self.get_status()
 
         try:
@@ -143,7 +155,8 @@ class MADDPGRuntime:
             self._obs_dims = []
             self.policy_loaded = False
             self.policy_source = "启发式回退"
-            self.load_error = f"加载 torch/Actor 失败: {exc}"
+            print(f"[rl] 加载 torch/Actor 失败:{type(exc).__name__}")
+            self.load_error = "加载失败：缺少 torch 或 Actor 实现（请安装 train 可选依赖）"
             return self.get_status()
 
         best: Dict[int, CheckpointInfo] = {}
@@ -157,7 +170,8 @@ class MADDPGRuntime:
         errors: List[str] = []
         for agent_id in sorted(best):
             try:
-                state = torch.load(best[agent_id].path, map_location="cpu")
+                # weights_only=True:只反序列化张量权重,拒绝 pickle 任意代码执行
+                state = torch.load(best[agent_id].path, map_location="cpu", weights_only=True)
                 obs_dim = int(state["fc1.weight"].shape[1])
                 hidden_dim = int(state["fc1.weight"].shape[0])
                 action_dim = int(state["fc3.weight"].shape[0])
@@ -174,7 +188,9 @@ class MADDPGRuntime:
                 actors.append(actor)
                 obs_dims.append(obs_dim)
             except Exception as exc:
-                errors.append(f"agent_{agent_id}: {exc}")
+                # 对外只给固定摘要,不回显 torch 异常原文(可能含路径/校验细节)
+                print(f"[rl] agent_{agent_id} 权重加载失败:{type(exc).__name__}")
+                errors.append(f"agent_{agent_id}: 权重加载失败（文件损坏或与 Actor 结构不兼容）")
 
         self._actors = actors
         self._obs_dims = obs_dims

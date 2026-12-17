@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from zhishuxing import config as cfg
 
 
@@ -434,3 +436,345 @@ def test_internal_error_returns_fixed_envelope_without_exc_text(client, monkeypa
     assert resp.json["ok"] is False
     assert "secret-internal-detail" not in resp.json["error"]
     assert "服务器内部错误" in resp.json["error"]
+
+
+# ---------------- 密钥脱敏 / RL 路径白名单 / 关闭钩子(3.0.0 后端加固) ----------------
+
+
+def test_chat_sanitizes_upstream_amap_exception(client, monkeypatch, capsys):
+    """伪造含 key=sk-SECRET123 的上游异常:响应 JSON/route_error/reply/日志均不含密钥。"""
+    import requests
+
+    svc = client.application.extensions["service"]
+
+    def boom(question, engine="amap", prefs=None):
+        raise requests.exceptions.ConnectionError(
+            "HTTPConnectionPool(host='127.0.0.1', port=1): Max retries exceeded with url: "
+            "/v3/geocode/geo?address=x&key=sk-SECRET123"
+        )
+
+    monkeypatch.setattr(svc, "plan_route", boom)
+    resp = client.post("/api/chat", json={"message": "从深圳北站到宝安机场,赶时间"})
+    assert resp.status_code == 200
+    raw = resp.get_data(as_text=True)
+    data = resp.get_json()["data"]
+    assert data["engine"] == "amap"
+    assert data["route_error"]
+    for text in (raw, data["route_error"], data["reply"]):
+        assert "sk-SECRET123" not in text
+        assert "key=" not in text
+    captured = capsys.readouterr()
+    assert "sk-SECRET123" not in captured.out
+    assert "sk-SECRET123" not in captured.err
+
+
+def test_rl_load_policy_rejects_checkpoint_dir_outside_model_dir(client, tmp_path):
+    svc = client.application.extensions["service"]
+    before = svc.rl.get_status()["model_dir"]
+    outside = tmp_path / "outside-model"
+    outside.mkdir()
+    (outside / "MADDPG_actor_number_1_step_1k_agent_0.pth").write_bytes(b"not-torch")
+
+    resp = client.post("/api/rl/load_policy", json={"checkpoint_dir": str(outside)})
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["ok"] is False
+    assert "模型目录" in body["error"]
+    assert str(outside) not in body["error"]
+    assert svc.rl.get_status()["model_dir"] == before
+
+    traversal = client.post("/api/rl/load_policy", json={"checkpoint_dir": "../outside-model"})
+    assert traversal.status_code == 400
+    bad_type = client.post("/api/rl/load_policy", json={"checkpoint_dir": ["x"]})
+    assert bad_type.status_code == 400
+
+
+def test_rl_load_policy_api_hides_raw_load_exception(client, monkeypatch):
+    pytest.importorskip("torch", reason="RL 运行时测试需要 torch")
+    from zhishuxing.rl.runtime import CheckpointInfo
+
+    svc = client.application.extensions["service"]
+    ckpt_path = svc.rl.model_dir / "integrated_hub_transfer" / "MADDPG_actor_number_1_step_1k_agent_0.pth"
+    monkeypatch.setattr(
+        svc.rl,
+        "_scan_checkpoints",
+        lambda model_dir: [
+            CheckpointInfo(path=str(ckpt_path), algorithm="MADDPG", number=1, step_k=1, agent_id=0)
+        ],
+    )
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("RAW-TORCH-SECRET-detail")
+
+    monkeypatch.setattr("torch.load", boom)
+    resp = client.post("/api/rl/load_policy", json={"checkpoint_dir": str(svc.rl.model_dir)})
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    assert data["policy_loaded"] is False
+    assert data["policy_source"] == "启发式回退"
+    assert data["load_error"]
+    assert "RAW-TORCH-SECRET-detail" not in data["load_error"]
+    assert "RAW-TORCH-SECRET-detail" not in resp.get_data(as_text=True)
+
+
+def test_create_app_registers_service_close_hook(monkeypatch):
+    from zhishuxing.webapp import app as app_module
+
+    registered = []
+
+    class FakeService:
+        loaded_navigation = ""
+
+        def __init__(self):
+            self.closed = 0
+
+        def close(self):
+            self.closed += 1
+
+    monkeypatch.setattr(app_module.atexit, "register", lambda fn, *a, **k: registered.append(fn))
+    svc = FakeService()
+    app = app_module.create_app(service=svc)
+    assert app.extensions["service_close"] == svc.close
+    assert svc.close in registered
+    registered[0]()
+    assert svc.closed == 1
+
+
+# ---------------- 3.0.0 统一 400 校验 / 多枢纽 / 偏好对齐 ----------------
+
+_VALIDATION_ERROR_MARKERS = (
+    "Traceback",
+    "TypeError",
+    "AttributeError",
+    "KeyError",
+    "IndexError",
+    "NoneType",
+    "object has no attribute",
+    "unhashable",
+    "int() argument",
+)
+
+
+def _assert_400_envelope(resp, label=""):
+    assert resp.status_code == 400, f"{label}: {resp.status_code} {resp.data[:200]!r}"
+    body = resp.get_json()
+    assert body["ok"] is False and isinstance(body["error"], str) and body["error"]
+    for marker in _VALIDATION_ERROR_MARKERS:
+        assert marker not in body["error"], f"{label}: 错误信封泄露异常原文 {body['error']!r}"
+
+
+@pytest.mark.parametrize(
+    "path, payload",
+    [
+        # /api/navigation/plan:缺坐标 / 非 2 元数值 / via 非字符串
+        ("/api/navigation/plan", {"goal": [28, 12]}),
+        ("/api/navigation/plan", {"start": [1, 2]}),
+        ("/api/navigation/plan", {"start": [1], "goal": [28, 12]}),
+        ("/api/navigation/plan", {"start": [1, 2], "goal": [28, "x"]}),
+        ("/api/navigation/plan", {"start": [1, 2], "goal": [28, 12], "via": [{"a": 1}]}),
+        ("/api/navigation/plan", {"start": [1, 2], "goal": [28, 12], "via": [["security"]]}),
+        ("/api/navigation/plan", {"start": [1, 2], "goal": [28, 12], "via": "security"}),
+        ("/api/navigation/plan", {"start": [1, 2], "goal": [28, 12], "via": [""]}),
+        # /api/chat:非对象请求体 / message 非字符串
+        ("/api/chat", [1, 2]),
+        ("/api/chat", "hello"),
+        ("/api/chat", 123),
+        ("/api/chat", {"message": 123}),
+        ("/api/chat", {"message": ["hi"]}),
+        ("/api/chat", {"message": {"text": "hi"}}),
+        # /api/plan:question 非字符串 / 非对象请求体
+        ("/api/plan", {"question": 123, "engine": "hub"}),
+        ("/api/plan", {"question": 123, "engine": "amap"}),
+        ("/api/plan", {"question": ["从A口到地铁闸机"], "engine": "hub"}),
+        ("/api/plan", [1]),
+        # /api/rl/simulate:config 非对象或字段 null / groups 非数组
+        ("/api/rl/simulate", {"config": [1]}),
+        ("/api/rl/simulate", {"config": "x"}),
+        ("/api/rl/simulate", {"config": {"seed": None}}),
+        ("/api/rl/simulate", {"config": {"max_steps": "abc"}}),
+        ("/api/rl/simulate", {"groups": 5}),
+        # /api/dashboard/run:groups 非数组 / via_landmarks 元素非字符串
+        ("/api/dashboard/run", {"groups": 5}),
+        ("/api/dashboard/run", {"groups": [{"name": "g", "start": [1, 2], "goal": [28, 12], "via_landmarks": [{"a": 1}]}]}),
+        ("/api/dashboard/run", {"groups": [{"name": "g", "start": [1, 2], "goal": [28, 12], "via_landmarks": [["security"]]}]}),
+        ("/api/dashboard/run", {"groups": [{"name": "g", "start": [1, 2], "goal": [28, 12], "via_landmarks": [None]}]}),
+        ("/api/dashboard/run", {"groups": [{"name": "g", "start": [1, 2], "goal": [28, 12], "via_landmarks": [""]}]}),
+        # /api/rl/simulate:同一 parse_groups 通道,via_landmarks 元素为对象/数组同样 400
+        ("/api/rl/simulate", {"groups": [{"name": "g", "start": [1, 2], "goal": [28, 12], "via_landmarks": [{"a": 1}]}]}),
+        ("/api/rl/simulate", {"groups": [{"name": "g", "start": [1, 2], "goal": [28, 12], "via_landmarks": [["security"]]}]}),
+        # /api/navigation/load 与 /api/llm/load 非对象请求体
+        ("/api/navigation/load", [1]),
+        ("/api/navigation/load", "hub_default.json"),
+        ("/api/llm/load", [1]),
+        ("/api/llm/load", "model"),
+        ("/api/rl/load_policy", [1]),
+        ("/api/chat/reset", [1]),
+        # /api/llm/simulate_metrics:非对象 / epochs 非数字或越界
+        ("/api/llm/simulate_metrics", [1]),
+        ("/api/llm/simulate_metrics", {"config": [1]}),
+        ("/api/llm/simulate_metrics", {"config": "x"}),
+        ("/api/llm/simulate_metrics", {"config": {"epochs": "abc"}}),
+        ("/api/llm/simulate_metrics", {"config": {"epochs": 1e8}}),
+        ("/api/llm/simulate_metrics", {"config": {"epochs": None}}),
+        ("/api/llm/simulate_metrics", {"config": {"epochs": 0}}),
+        ("/api/llm/simulate_metrics", {"config": {"epochs": 501}}),
+        ("/api/llm/simulate_metrics", {"epochs": 1e8}),
+        # /api/llm/fine_tune:config 非对象或字段 null
+        ("/api/llm/fine_tune", {"config": [1]}),
+        ("/api/llm/fine_tune", {"config": {"method": None}}),
+    ],
+)
+def test_client_input_errors_return_400_envelope(client, path, payload):
+    resp = client.post(path, json=payload)
+    _assert_400_envelope(resp, f"{path} {payload!r}")
+
+
+def test_plain_text_body_returns_400_envelope(client):
+    resp = client.post("/api/chat", data="not json at all", content_type="text/plain")
+    _assert_400_envelope(resp, "plain text")
+
+
+def test_service_simulate_metrics_rejects_out_of_range_epochs(service):
+    for bad_config in (
+        {"epochs": 1e8},
+        {"epochs": 501},
+        {"epochs": 0},
+        {"epochs": "abc"},
+        {"epochs": None},
+        {"seed": None},
+        [1],
+        "bad",
+    ):
+        with pytest.raises(ValueError):
+            service.simulate_finetune_metrics(config=bad_config)
+
+
+def test_service_rl_simulate_rejects_null_config_fields(service):
+    with pytest.raises(ValueError):
+        service.rl_simulate(config={"seed": None})
+    with pytest.raises(ValueError):
+        service.rl_simulate(config={"max_steps": "abc"})
+
+
+def test_plan_hub_via_branch_aligns_with_chat_preferences(client):
+    """「经安检」走 via 分支时仍执行偏好规划:卫生间软必经/设施统计/放宽语义与对话一致。"""
+    prefs = {"note": "想上卫生间，轮椅，不走楼梯"}
+    question = "从A口经安检到地铁闸机"
+    resp = client.post(
+        "/api/plan", json={"question": question, "engine": "hub", "prefs": prefs}
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    details_text = " ".join(data["details"])
+    assert "需求理解" in details_text
+    assert "卫生间" in details_text
+    assert "路径经过设施" in details_text and "直梯" in details_text
+    assert "途经点:主安检" in data["details"]
+    assert data["soft_via"].get("accepted") is True
+    assert data["soft_via"].get("landmark") in ("restroom_a", "restroom_b")
+    assert data["degraded"] is False
+    assert data["tags_on_path"].get("elevator", 0) >= 1
+
+    chat = client.post("/api/chat", json={"message": question, "prefs": prefs})
+    assert chat.status_code == 200
+    chat_data = chat.get_json()["data"]
+    chat_route = chat_data["route"]
+    chat_text = " ".join(chat_route["details"])
+    assert "卫生间" in chat_text
+    assert "路径经过设施" in chat_text and "直梯" in chat_text
+    # 双方软必经/降级语义一致(均纳入卫生间且未降级)
+    assert chat_route["soft_via"].get("accepted") is True
+    assert chat_route.get("degraded") is False
+    assert data["soft_via"]["accepted"] == chat_route["soft_via"]["accepted"]
+    assert data["degraded"] == chat_route.get("degraded")
+
+
+def test_plan_hub_no_solution_returns_400_not_500(client, monkeypatch):
+    """构造无可行路径场景:navigation 抛 RuntimeError 时返回 400 错误信封而非 500。"""
+    svc = client.application.extensions["service"]
+
+    def no_route(*args, **kwargs):
+        raise RuntimeError("无法规划路径: internal-detail-secret")
+
+    monkeypatch.setattr(svc.system.navigation, "plan_with_preferences", no_route)
+    resp = client.post(
+        "/api/plan", json={"question": "从A口到地铁闸机", "engine": "hub"}
+    )
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["ok"] is False
+    assert "internal-detail-secret" not in body["error"]
+    assert "无可行路径" in body["error"]
+
+
+def test_hubs_endpoint_lists_default_registry(client):
+    resp = client.get("/api/hubs")
+    assert resp.status_code == 200
+    hubs = resp.get_json()["data"]
+    assert isinstance(hubs, list) and len(hubs) >= 1
+    default_hub = next(item for item in hubs if item["id"] == "shenzhen_north")
+    assert default_hub["default"] is True
+    assert default_hub["navigation_graph"] == "hub_default.json"
+    assert default_hub["kb_hub"] == "shenzhen_north"
+
+
+@pytest.mark.parametrize(
+    "path, payload",
+    [
+        ("/api/chat", {"message": "你好", "hub": "unknown_hub"}),
+        ("/api/plan", {"question": "从A口到地铁闸机", "engine": "hub", "hub": "unknown_hub"}),
+        ("/api/navigation/load", {"hub": "unknown_hub"}),
+        ("/api/navigation/plan", {"start": [1, 2], "goal": [28, 12], "hub": "unknown_hub"}),
+        ("/api/chat", {"message": "你好", "hub": 5}),
+        ("/api/plan", {"question": "从A口到地铁闸机", "engine": "hub", "hub": ["x"]}),
+    ],
+)
+def test_unknown_or_invalid_hub_returns_400(client, path, payload):
+    resp = client.post(path, json=payload)
+    _assert_400_envelope(resp, f"{path} {payload!r}")
+
+
+# ---------------- 3.0.0 第 6 批：跨端偏好契约（移动端 note 与桌面字段集合差异） ----------------
+
+
+def test_chat_mobile_shaped_prefs_with_note_reflects_constraints(client):
+    """移动端 requestChat 同形 prefs(strategy/walk/crowd/note)必须驱动档案与回复。
+
+    移动端没有「少走楼梯」等结构化控件,靠 note 自由文本表达;桌面 /api/chat 只发
+    strategy/walk/crowd 三项。两端的字段集合差异由结构测试断言,这里钉住后端行为。
+    """
+    mobile_prefs = {
+        "strategy": "balanced",
+        "walk": "short",
+        "crowd": "avoid",
+        "note": "优先直梯、少走楼梯",
+    }
+    resp = client.post(
+        "/api/chat",
+        json={"message": "从A口到地铁闸机", "prefs": mobile_prefs},
+    )
+    assert resp.status_code == 200
+    data = resp.get_json()["data"]
+    profile = data["profile"]
+    assert "avoid_stairs" in profile["hard"]
+    assert {"prefer_elevator", "least_walk", "avoid_crowd"} <= set(profile["soft"])
+    assert "少走楼梯" in data["reply"]
+    assert "优先直梯" in data["reply"]
+    assert "避开拥挤" in data["reply"]
+    assert "路径经过设施" in data["reply"] and "直梯" in data["reply"]
+    assert data["route"] and data["route"]["route"][0] == [1, 2]
+
+    # 对照:桌面 /api/chat 当前只发 strategy/walk/crowd(均为中性值)时档案为空——
+    # 证明移动端的约束确实由 note 带入,而不是后端凭空猜测。
+    desktop = client.post(
+        "/api/chat",
+        json={
+            "message": "从A口到地铁闸机",
+            "prefs": {"strategy": "balanced", "walk": "normal", "crowd": "normal"},
+        },
+    )
+    assert desktop.status_code == 200
+    desktop_profile = desktop.get_json()["data"]["profile"]
+    assert desktop_profile["hard"] == []
+    assert desktop_profile["soft"] == []
+    assert desktop_profile["persona"] == []

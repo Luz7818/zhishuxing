@@ -1,0 +1,12 @@
+{
+  "hubs": [
+    {
+      "id": "shenzhen_north",
+      "name": "深圳北站",
+      "navigation_graph": "hub_default.json",
+      "kb_hub": "shenzhen_north",
+      "description": "演示默认枢纽：深圳北站站内换乘网格与换乘经验语料",
+      "default": true
+    }
+  ]
+}

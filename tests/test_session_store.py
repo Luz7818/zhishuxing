@@ -3,6 +3,8 @@
 
 from zhishuxing.llm.session_store import SessionStore
 
+import pytest
+
 
 def test_save_and_load_roundtrip(tmp_path):
     store = SessionStore(db_path=tmp_path / "sessions.db")
@@ -277,3 +279,152 @@ def test_legacy_db_upgraded_in_place(tmp_path):
     store.save("legacy", {"history": ["新"]})              # 原位续写不冲突
     assert store.load("legacy")["history"] == ["新"]
     store.close()
+
+
+# -------------------------------------------------------- 档案持久化与并发安全(3.0.0 后端加固)
+
+
+def test_assistant_persists_profile_dict_and_restores_full_profile(tmp_path):
+    """核心判据:首轮轮椅/老人/优先级约束写入后,新实例恢复第二轮仍完整保留档案。"""
+    from zhishuxing.llm.assistant import TransferAssistant
+    from zhishuxing.llm.kb import TransferKB
+    from zhishuxing.llm.profile import PassengerProfile
+
+    class _Stub:
+        pass
+
+    db = tmp_path / "sessions.db"
+    a1 = TransferAssistant(_Stub(), kb=TransferKB.empty(), db_path=db)
+    first = a1.handle("轮椅老人出行,赶时间,先上趟卫生间,从A口到地铁闸机", session_id="profile-1")
+    assert first["profile"]["has_priority_hint"] is True
+    stored = a1._store.load("profile-1")
+    assert isinstance(stored["profile"], dict)            # 不再是 PassengerProfile repr 字符串
+    assert stored["profile"]["has_priority_hint"] is True
+    assert set(stored["profile"]["priorities"]) == {"time", "distance", "comfort", "crowd"}
+    a1.close()
+
+    a2 = TransferAssistant(_Stub(), kb=TransferKB.empty(), db_path=db)
+    second = a2.handle("从A口到地铁闸机", session_id="profile-1")
+    profile = second["profile"]
+    assert "avoid_stairs" in profile["hard"]
+    assert "need_restroom" in profile["hard"]
+    assert "prefer_elevator" in profile["soft"]
+    assert "avoid_crowd" in profile["soft"]
+    assert "elderly" in profile["persona"] and "mobility" in profile["persona"]
+    assert "rushed" in profile["persona"]
+    assert profile["has_priority_hint"] is True
+    assert profile["priorities"]["time"] == pytest.approx(0.55)
+    assert profile["priorities"]["distance"] == pytest.approx(0.15)
+    assert profile["source"] == "merged"
+    restored_session = a2._sessions["profile-1"]
+    assert isinstance(restored_session["profile"], PassengerProfile)
+    assert len(restored_session["history"]) == 4
+    assert restored_session["history"][0]["content"] == "轮椅老人出行,赶时间,先上趟卫生间,从A口到地铁闸机"
+    a2.close()
+
+
+def test_corrupt_legacy_string_profile_degrades_without_crashing(tmp_path, capsys):
+    """历史 default=str 存下的 repr 字符串档案:恢复失败按无档案降级并记录,不崩溃。"""
+    from zhishuxing.llm.assistant import TransferAssistant
+    from zhishuxing.llm.kb import TransferKB
+
+    db = tmp_path / "sessions.db"
+    legacy = SessionStore(db_path=db)
+    legacy.save(
+        "legacy-1",
+        {
+            "history": [{"role": "user", "content": "旧消息"}],
+            "profile": "PassengerProfile(priorities={'time': 0.55}, hard=['avoid_stairs'])",
+        },
+    )
+    legacy.close()
+
+    class _Stub:
+        pass
+
+    a = TransferAssistant(_Stub(), kb=TransferKB.empty(), db_path=db)
+    out = a.handle("优先直梯", session_id="legacy-1")
+    assert "prefer_elevator" in out["profile"]["soft"]
+    assert out["profile"]["has_priority_hint"] is False
+    captured = capsys.readouterr()
+    assert "存量乘客档案恢复失败" in (captured.out + captured.err)
+    # 自愈:降级后的新档案重新以 dict 落库,历史保留并追加本轮
+    stored = a._store.load("legacy-1")
+    assert isinstance(stored["profile"], dict)
+    assert len(stored["history"]) == 3
+    a.close()
+
+
+def test_session_store_save_serializes_profile_and_rejects_unserializable(tmp_path, capsys):
+    from zhishuxing.llm.profile import rule_parse_preferences
+
+    store = SessionStore(db_path=tmp_path / "sessions.db")
+    profile = rule_parse_preferences("轮椅,赶时间")
+    store.save("p-1", {"history": [], "profile": profile})
+    loaded = store.load("p-1")
+    assert isinstance(loaded["profile"], dict)
+    assert loaded["profile"]["has_priority_hint"] is True
+    assert loaded["profile"]["persona"] == profile.persona
+
+    with pytest.raises(TypeError):  # 移除 default=str 兜底:不可序列化载荷显式失败并记录
+        store.save("bad", {"history": [], "profile": {object()}})
+    assert store.load("bad") is None
+    assert "无法序列化" in capsys.readouterr().out
+    store.close()
+
+
+def test_session_store_close_is_idempotent_and_assistant_close_releases(tmp_path):
+    import sqlite3
+
+    from zhishuxing.llm.assistant import TransferAssistant
+    from zhishuxing.llm.kb import TransferKB
+
+    store = SessionStore(db_path=tmp_path / "s.db")
+    store.close()
+    store.close()
+    assert store._closed is True
+
+    class _Stub:
+        pass
+
+    assistant = TransferAssistant(_Stub(), kb=TransferKB.empty(), db_path=tmp_path / "s2.db")
+    assistant.close()
+    assistant.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        assistant._store.load("x")
+
+
+def test_assistant_concurrent_same_session_serializes_merge_and_history(tmp_path):
+    import threading
+
+    from zhishuxing.llm.assistant import TransferAssistant
+    from zhishuxing.llm.kb import TransferKB
+
+    class _Stub:
+        pass
+
+    assistant = TransferAssistant(_Stub(), kb=TransferKB.empty(), db_path=tmp_path / "s.db")
+    barrier = threading.Barrier(2)
+    errors = []
+
+    def worker(message):
+        try:
+            barrier.wait(timeout=10)
+            assistant.handle(message, session_id="conc-1")
+        except Exception as exc:  # 线程内异常收集后主线程断言
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=worker, args=("优先直梯",)),
+        threading.Thread(target=worker, args=("上趟卫生间",)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=15)
+    assert not errors
+    session = assistant._sessions["conc-1"]
+    assert len(session["history"]) == 4  # 两轮各一问一答,无并发覆盖丢失
+    assert "prefer_elevator" in session["profile"].soft
+    assert "need_restroom" in session["profile"].hard
+    assistant.close()

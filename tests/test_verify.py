@@ -121,6 +121,53 @@ def test_remote_auth_gate_assertion(workspace):
     assert any("未登录访问管理端点被拒" in line and "PASS" in line for line in checker.lines)
 
 
+def test_local_verify_with_admin_password_logs_in_and_keeps_unauth_check(workspace, tmp_path, monkeypatch):
+    """启用 ADMIN_PASSWORD 时:验收客户端先登录再探管理 POST,同时保留未认证 401 自检。"""
+    monkeypatch.setenv("ADMIN_PASSWORD", "verify-admin-pass-9527")
+    report_dir = tmp_path / "reports"
+    code = run_verify(report_dir=report_dir)
+    assert code == 0
+    text = next(report_dir.glob("verify-report-*.md")).read_text(encoding="utf-8")
+    assert "FAIL" not in text
+    assert "PASS  验收客户端管理员登录" in text
+    assert "PASS  POST /api/navigation/load" in text
+    assert "PASS  POST /api/dashboard/run" in text
+    assert "PASS  未登录访问管理端点被拒" in text
+
+
+def test_remote_verify_handles_connect_timeout_with_fail_report(workspace, tmp_path, monkeypatch):
+    """远程不可达/超时:不抛 traceback,记录 FAIL 行并产出报告,返回码 1。"""
+    import requests
+
+    def boom(*args, **kwargs):
+        raise requests.exceptions.ConnectTimeout("connect timeout key=sk-SECRET123")
+
+    monkeypatch.setattr(requests, "request", boom)
+    report_dir = tmp_path / "reports"
+    code = run_verify(url="http://127.0.0.1:7860", report_dir=report_dir, timeout=1)
+    assert code == 1
+    reports = list(report_dir.glob("verify-report-*.md"))
+    assert len(reports) == 1
+    text = reports[0].read_text(encoding="utf-8")
+    assert "FAIL" in text
+    assert "未通过" in text
+    assert "sk-SECRET123" not in text
+
+
+def test_remote_verify_handles_invalid_url_value_error(workspace, tmp_path, monkeypatch):
+    import requests
+
+    def boom(*args, **kwargs):
+        raise ValueError("Invalid URL 'not-a-url': No scheme supplied")
+
+    monkeypatch.setattr(requests, "request", boom)
+    report_dir = tmp_path / "reports"
+    code = run_verify(url="not-a-url", report_dir=report_dir, timeout=1)
+    assert code == 1
+    text = next(report_dir.glob("verify-report-*.md")).read_text(encoding="utf-8")
+    assert "FAIL" in text
+
+
 def ok_summary(checker: _Checker) -> bool:
     ok, _ = checker.summary()
     return ok

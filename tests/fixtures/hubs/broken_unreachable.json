@@ -1,0 +1,13 @@
+{
+  "width": 5,
+  "height": 3,
+  "cell_size_m": 10,
+  "blocked": [[2, 0], [2, 1], [2, 2]],
+  "cell_tags": {},
+  "landmarks": [
+    {"id": "start_side", "x": 0, "y": 1, "label": "西侧"},
+    {"id": "goal_side", "x": 4, "y": 1, "label": "东侧"}
+  ],
+  "default_start": "start_side",
+  "default_goal": "goal_side"
+}

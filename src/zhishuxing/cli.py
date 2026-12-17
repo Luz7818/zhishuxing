@@ -1,4 +1,4 @@
-"""统一命令行入口：demo / train / analyze / simulate / animate / serve / smoke / doctor / kb-ingest / license / verify。
+"""统一命令行入口：demo / train / analyze / simulate / animate / serve / smoke / doctor / kb-ingest / hub-import / license / verify。
 
 用法示例：
     zhishuxing demo --reports
@@ -7,6 +7,8 @@
     zhishuxing train --algorithm MADDPG --max_train_steps 500000
     zhishuxing serve --host 0.0.0.0 --port 7860 --production
     zhishuxing doctor          # 检查密钥配置与当前降级项（不输出明文）
+    zhishuxing kb-ingest --hub shenzhen_north
+    zhishuxing hub-import --source plan.json --hub east_hub --name 东广场站 --register --preview
     zhishuxing license         # 查看授权状态（--file 激活；无授权=试用模式）
     zhishuxing verify          # 部署验收：本地体检；--url 探测运行中的实例
 """
@@ -84,10 +86,22 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     kb_ingest = sub.add_parser("kb-ingest", help="把换乘经验文档(txt/md/html)入库为 JSONL 语料")
-    kb_ingest.add_argument("--src", type=Path, default=None, help="源文档目录（默认 data/transfer_kb/shenzhen_north）")
+    kb_ingest.add_argument(
+        "--src", type=Path, default=None,
+        help="源文档目录（默认按枢纽解析为 data/transfer_kb/<hub>，未指定 --hub 时为 shenzhen_north）",
+    )
     kb_ingest.add_argument("--out", type=Path, default=None, help="输出语料（默认 data/transfer_kb/corpus.jsonl）")
-    kb_ingest.add_argument("--hub", type=str, default="shenzhen_north", help="枢纽标识（写入每条语料的 hub 字段）")
+    kb_ingest.add_argument("--hub", type=str, default="shenzhen_north", help="枢纽标识（写入每条语料的 hub 字段；已注册枢纽按其 kb_hub）")
     kb_ingest.add_argument("--query", type=str, default=None, help="入库后用该查询自检检索效果")
+
+    hub_import = sub.add_parser("hub-import", help="从平面图/CAD 交换 JSON 导入枢纽导航图并可选注册到 configs/hubs.json")
+    hub_import.add_argument("--source", type=Path, required=True, help="平面图/CAD 交换 JSON 文件")
+    hub_import.add_argument("--hub", type=str, required=True, help="枢纽标识（注册表 id；KB 语料 hub 默认同名）")
+    hub_import.add_argument("--name", type=str, required=True, help="枢纽名称（如 东广场站）")
+    hub_import.add_argument("--out", type=Path, default=None, help="输出导航图 JSON（默认 configs/hub_<id>.json）")
+    hub_import.add_argument("--register", action="store_true", help="写入 configs/hubs.json 注册表（要求 --out 位于 configs/ 内）")
+    hub_import.add_argument("--preview", action="store_true", help="输出 ASCII 平面图与地标/默认起终点摘要预览")
+    hub_import.add_argument("--description", type=str, default="", help="注册表中的枢纽描述（可选）")
 
     license_cmd = sub.add_parser("license", help="查看授权状态；--file 把授权文件激活到 workspace（无授权=试用模式）")
     license_cmd.add_argument("--file", type=Path, default=None, help="待激活的授权文件（复制为 workspace 根的 license.lic）")
@@ -348,18 +362,76 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_kb_ingest(args) -> int:
+    from .core.hubs import load_registry, validate_hub_id
     from .llm.kb import TransferKB, ingest_directory
 
-    src = Path(args.src) if args.src else cfg.paths.kb_sources_dir
-    out = Path(args.out) if args.out else cfg.paths.kb_corpus
-    result = ingest_directory(src_dir=src, out_path=out, hub=args.hub)
+    try:
+        hub_id = validate_hub_id(args.hub)
+        kb_hub = hub_id
+        entry = load_registry().get(hub_id)
+        if entry is not None:
+            kb_hub = entry.kb_hub  # 注册枢纽的语料 hub 键以注册表为准
+        src = Path(args.src) if args.src else cfg.paths.kb_sources_dir(kb_hub)
+        out = Path(args.out) if args.out else cfg.paths.kb_corpus
+        result = ingest_directory(src_dir=src, out_path=out, hub=kb_hub)
+    except (OSError, ValueError) as exc:
+        print(f"语料入库失败: {exc}", file=sys.stderr)
+        return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
     if args.query:
         kb = TransferKB.load(out)
         print(f"语料 {len(kb)} 条,检索自检「{args.query}」:")
-        for hit in kb.search(args.query, hub=args.hub, top_k=3):
+        for hit in kb.search(args.query, hub=kb_hub, top_k=3):
             print(f"  [{hit['score']:.3f}] {hit['doc']['title']} <- {hit['doc'].get('source', '')}")
     return 0
+
+
+def cmd_hub_import(args) -> int:
+    from .core.hub_import import import_exchange
+    from .core.hubs import Hub, register_hub, validate_hub_id
+
+    try:
+        hub_id = validate_hub_id(args.hub)
+        name = (args.name or "").strip()
+        if not name:
+            raise ValueError("枢纽名称不能为空")
+        out = Path(args.out) if args.out else cfg.paths.configs / f"hub_{hub_id}.json"
+        relative_graph = ""
+        if args.register:
+            configs_root = cfg.paths.configs.resolve()
+            resolved_out = out.resolve()
+            try:
+                relative_graph = resolved_out.relative_to(configs_root).as_posix()
+            except ValueError:
+                raise ValueError("--register 时 --out 必须位于 configs/ 目录内") from None
+        result = import_exchange(Path(args.source), out)
+        if args.register:
+            description = (args.description or f"{name} 站内导航图").strip() or f"{name} 站内导航图"
+            registry_path = register_hub(
+                Hub(
+                    id=hub_id,
+                    name=name,
+                    navigation_graph=relative_graph,
+                    kb_hub=hub_id,
+                    description=description,
+                ),
+                configs_dir=cfg.paths.configs,
+            )
+            result["registered"] = {
+                "hub": hub_id,
+                "name": name,
+                "navigation_graph": relative_graph,
+                "kb_hub": hub_id,
+                "registry": str(registry_path),
+            }
+        if args.preview:
+            print(result["preview"])
+        summary = {key: value for key, value in result.items() if key != "preview"}
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"枢纽导入失败: {exc}", file=sys.stderr)
+        return 2
 
 
 def cmd_smoke(_args) -> int:
@@ -445,6 +517,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "smoke": cmd_smoke,
         "doctor": cmd_doctor,
         "kb-ingest": cmd_kb_ingest,
+        "hub-import": cmd_hub_import,
         "license": cmd_license,
         "verify": cmd_verify,
     }

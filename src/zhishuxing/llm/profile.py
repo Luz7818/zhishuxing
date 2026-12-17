@@ -13,6 +13,7 @@ PassengerProfile 是"懂乘客"的核心数据结构:
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -138,6 +139,84 @@ class PassengerProfile:
         )
         return merged.normalize()
 
+    # ------------------------------------------------------------ 持久化
+
+    def to_dict(self) -> Dict[str, Any]:
+        """显式序列化(会话存储用):含 has_priority_hint/source/persona/hard/soft/priorities。"""
+        return {
+            "priorities": {
+                key: float(self.priorities.get(key, DEFAULT_PRIORITIES[key]))
+                for key in PRIORITY_KEYS
+            },
+            "hard": list(self.hard),
+            "soft": list(self.soft),
+            "persona": list(self.persona),
+            "raw_text": self.raw_text,
+            "source": self.source,
+            "has_priority_hint": bool(self.has_priority_hint),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "PassengerProfile":
+        """从持久化 dict 恢复档案:校验类型与 priorities 0..1 并归一到四项权重和为 1。"""
+        if not isinstance(data, dict):
+            raise ValueError("乘客档案应为 JSON 对象")
+        raw_priorities = data.get("priorities")
+        if raw_priorities is None:
+            priorities = dict(DEFAULT_PRIORITIES)
+        elif not isinstance(raw_priorities, dict):
+            raise ValueError("priorities 应为对象")
+        else:
+            values: Dict[str, float] = {}
+            for key in PRIORITY_KEYS:
+                raw = raw_priorities.get(key, DEFAULT_PRIORITIES[key])
+                if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                    raise ValueError(f"priorities.{key} 应为 0..1 之间的数值")
+                value = float(raw)
+                if not math.isfinite(value) or value < 0.0 or value > 1.0:
+                    raise ValueError(f"priorities.{key} 应为 0..1 之间的数值")
+                values[key] = value
+            total = sum(values.values())
+            if total <= 0:
+                priorities = dict(DEFAULT_PRIORITIES)
+            else:
+                priorities = {key: round(value / total, 6) for key, value in values.items()}
+
+        def _parse_list(key: str, allowed: tuple) -> List[str]:
+            raw = data.get(key)
+            if raw is None:
+                return []
+            if not isinstance(raw, list) or any(not isinstance(item, str) for item in raw):
+                raise ValueError(f"{key} 应为字符串数组")
+            return _unique([item for item in raw if item in allowed])
+
+        hard = _parse_list("hard", HARD_KEYS)
+        soft = _parse_list("soft", SOFT_KEYS)
+        persona = _parse_list("persona", PERSONA_KEYS)
+
+        raw_text = data.get("raw_text")
+        if raw_text is None:
+            raw_text = ""
+        elif not isinstance(raw_text, str):
+            raise ValueError("raw_text 应为字符串")
+
+        source = data.get("source")
+        if source is None or source == "":
+            source = "rule"
+        elif not isinstance(source, str):
+            raise ValueError("source 应为字符串")
+
+        profile = cls(
+            priorities=priorities,
+            hard=hard,
+            soft=soft,
+            persona=persona,
+            raw_text=raw_text,
+            source=source,
+            has_priority_hint=bool(data.get("has_priority_hint", False)),
+        )
+        return profile.normalize()
+
     # ------------------------------------------------------------ 输出
 
     def summary(self) -> str:
@@ -156,6 +235,7 @@ class PassengerProfile:
             "persona": self.persona,
             "raw_text": self.raw_text,
             "source": self.source,
+            "has_priority_hint": bool(self.has_priority_hint),
             "summary": self.summary(),
             "labels": {
                 "hard": [{"key": k, "label": KEY_LABELS.get(k, k)} for k in self.hard],

@@ -40,13 +40,13 @@
 
 | 路径 | 职责 | 关键点 |
 |---|---|---|
-| `src/zhishuxing/core/` | 枢纽领域内核：A* 导航、动态客流、行人级引导仿真、面板编排、GIF 动图 | 不依赖 torch 与网络；`PolicyProtocol` 是 core 与 rl 的唯一接缝 |
-| `src/zhishuxing/rl/` | MADDPG/MATD3 算法、Unity 环境封装、训练循环、推理运行时 | `runtime.py` 无 torch 可用；`envs.py` 顶层 import `mlagents_envs`，缺包即报错 |
+| `src/zhishuxing/core/` | 枢纽领域内核：A* 导航、枢纽注册表/导入器、动态客流、行人级引导仿真、面板编排、GIF 动图 | 不依赖 torch 与网络；`PolicyProtocol` 是 core 与 rl 的唯一接缝 |
+| `src/zhishuxing/rl/` | MADDPG/MATD3 算法、Unity 环境封装、训练循环、推理运行时 | `runtime.py` 无 torch 可用；`envs.py` 的 `mlagents_envs` 经 `_mlagents_imports()` 懒加载，缺包时 `Env()` 报错并给源码安装指引 |
 | `src/zhishuxing/llm/` | 对话式换乘助手：需求档案、动作协议(`actions.py` 白名单+信封)、BM25 经验检索、回答合成、LLM 适配器 | `assistant.py` 的五步链路每一步都有确定性降级 |
 | `src/zhishuxing/planning/` | 真实路线规划：OD 提取 → 高德地理编码 → 公交换乘 | 只调 v3 的 `geocode` 与 `direction/transit/integrated` 两个接口 |
 | `src/zhishuxing/analysis/` | 7 类报告、合成数据、绘图与 CSV IO | 全仓唯一一份字体/滑窗平均/合成数据/CSV IO 实现 |
-| `src/zhishuxing/webapp/` | Flask 应用工厂、服务层、控制台前端 | 端点清单见 `app.py`，改契约要同步 `static/app.js` |
-| `configs/` | 导航网格、演示场景、训练超参、微调样例 | `hub_default.json` 改结构会让 smoke 直接失败 |
+| `src/zhishuxing/webapp/` | Flask 应用工厂、服务层、控制台前端 | 端点清单见 `app.py`（含 `GET /api/hubs`），改契约要同步 `static/app.js` |
+| `configs/` | 导航网格、枢纽注册表 `hubs.json`、演示场景、训练超参、微调样例 | `hub_default.json` 改结构会让 smoke 直接失败；`hubs.json` 默认项必须指向它 |
 | `data/transfer_kb/` | 换乘经验语料（22 篇源文档 + `corpus.jsonl`） | 源文档改了要重跑 `zhishuxing kb-ingest` |
 | `data/samples/` | 入库的参考产物，README 展示图与奖励 npy 来源 | 只由脚本重建，别手改 |
 | `data/` 下 `outputs/`、`model/`、`runs/` | 运行时产物 | 全部 gitignore，首次运行自动建目录 |
@@ -54,7 +54,8 @@
 | `unity/` | Unity 侧智能体脚本与接入说明 | **不是可构建工程**，没有 Assets/ProjectSettings |
 | `scripts/` | 仓库级工具脚本：品牌 PNG 图标渲染（`render_brand_assets.py`）与厂商侧授权签发（`make_license.py`） | 渲染需要 Pillow（已在 dev 组）；签发工具不进 Docker 镜像与交付包 |
 | `packaging/` | Windows 交付物打包一条链：构建入口（`build_exe.py` onedir 桌面 / onefile 浏览器两模式）、便携 zip（`package_zip.py`）、私有化 Docker 交付包（`build_deploy.py`）、冻结引导与入口（`bootstrap.py` / `desktop_entry.py` / `exe_entry.py`）与 compose 模板 | `app.ico`、`_build_version.txt` 两个生成物勿手改；目录不在 pyflakes 门禁内，改入口要手动 `python -m pyflakes packaging/` |
-| `tests/` | pytest 套件 | `test_settings.py` 一个文件占 100 个用例 |
+| `tests/` | pytest 套件 | `test_settings.py` 一个文件占 105 个用例；`fixtures/hubs/` 是导入器夹具 |
+| `docs/DESIGN.md` | 设计系统单一事实源 | 令牌角色/取值/对比度、信号色语义、设施三元编码、排印与圆角/间距刻度；改令牌同步 `tests/test_design_tokens.py` |
 | `legacy/code_optimization/` | 行人仿真向量化基准与报告 | 跑基准会重写入库的 `benchmark_results.json` |
 | `legacy/ui/` | 迁移前的 Streamlit 原型 | 不参与测试，也不在 pyflakes 门禁里 |
 | `docs/DEPLOY.md` | Docker 优先的部署手册 | — |
@@ -70,6 +71,13 @@
 - **`reload_env()` 是唯一 `override=True` 入口**，只在 `POST /api/settings` 保存后调用，只刷新
   `.env` 里出现的键。**在设置页保存过的项以 `.env` 为准**，会盖掉同名 shell 变量；不要把只存在
   于 shell 的密钥在设置页清空——清空会写 `KEY=` 并立即生效，等效于抹掉这把密钥。
+- **设置保存即热同步运行层（`POST /api/settings`）。** 五道闸不变；`.env` 写回在模块级
+  `threading.Lock` 内完成，用 `tempfile.mkstemp(dir=.env 同目录)` 唯一临时文件再 `os.replace`
+  原子替换（失败清理临时文件）。保存成功后经回调通知 `webapp.service`：`SILICONFLOW_*` 变化即
+  重建真实 LLM 适配器（构造失败回退 Mock 并记录原因；清空密钥切回 Mock 并 `close()` 旧适配器
+  释放 httpx client）；`GET/POST /api/settings` 的 `capabilities` 反映实际适配器状态，响应附加
+  `restart_required: []`（加字段兼容旧客户端）。`TransferAssistant` 会话表与单会话说读写加锁，
+  `SessionStore.save` 在锁内快照再序列化，SQLite 句柄经 service/app 关闭钩子（含 `atexit`）释放。
 - **写回 `.env` 的五道闸**：① 只接受 `SETTINGS` 注册表内 8 个键；② 值含换行/回车/NUL/`=`
   拒绝；③ 超 400 字符拒绝、`numeric` 项要有限正数；④ 先备份 `.env.bak` 再 `os.replace` 原子
   替换；⑤ `POST /api/settings` 只认 `remote_addr` 是否 loopback，**不信 `X-Forwarded-For`**。
@@ -80,6 +88,46 @@
   对象/engine 非法/未知 via 等）一律在路由层校验并回 400，不落业务层变 500；`fail()` 的
   非 HTTPException 分支只回固定文案，异常原文仅进服务端日志。`error` 键是旧客户端的兼容
   读取面（`static/app.js` 判 `ok === false` 或读 `error`），动返回结构必须同步该文件。
+  路由层由 `json_object_body()` 与字段校验助手统一拦截：非对象请求体、非字符串
+  `message`/`question`、坐标缺失或非 2 元数值、`via` 元素非字符串、`config` 非对象或
+  字段为 null、`groups` 非数组、`via_landmarks` 元素非字符串、`epochs` 非数字或超出
+  1..500 等；业务层只接收规范化类型，`service.simulate_finetune_metrics` 直调同样拒绝越界。
+- **多枢纽由 `configs/hubs.json` 注册表驱动。** 条目字段 `id` / `name` / `navigation_graph`
+  （相对 configs 的路径）/ `kb_hub` / `description` / `default`；`navigation_graph` 解析后
+  必须仍在 `configs/` 内（拒绝绝对路径与 `..` 穿越），`kb_hub` 缺省等于 `id`。注册表缺失时
+  回退内置 `shenzhen_north -> hub_default.json`，单枢纽默认行为不变。`GET /api/hubs` 返回
+  公开字段列表（含 `default` 标记）；`POST /api/chat`、`/api/plan`、`/api/navigation/load`、
+  `/api/navigation/plan` 接受可选 `hub` 字符串（未知/非字符串 400），不传时走当前激活枢纽
+  （初始默认 `shenzhen_north`；`/api/navigation/load` 切图并更新激活枢纽，`/api/chat` 与
+  `/api/plan` 的显式 hub 为请求级，不改默认）。service 按枢纽缓存 `NavigationAdapter` 与
+  独立 KB 视图（语料文件指纹变化自动失效），切换不串图不串库；assistant 按会话记忆 hub
+  并据此检索 KB。指定/记忆的 hub 导航图缺失、损坏或该 hub 已从注册表移除时，`/api/chat`
+  绝不回退到当前激活枢纽的图：已移除的记忆 hub 清掉记忆并回退默认枢纽，其余按固定文案
+  `route_error` 降级且不返回 `route`（同样适用于枢纽内无可行路径）；`/api/plan` 与
+  `/api/navigation/load` 返回 400。导航图可选 `landmark_labels` / `landmark_aliases` 按枢纽
+  解析中文标签与别名，缺省回退默认枢纽表（`hub_default.json` 未改动）。
+- **枢纽导入交换格式（`core/hub_import.py`，纯标准库）。** 交换 JSON 顶层：
+  `width` / `height` / `cell_size_m`、`blocked`（`[x,y]` 数组）、`cell_tags`（只允许
+  `stairs` / `escalator` / `elevator` / `crowd`）、`landmarks`（`[{id,x,y,label,aliases}]`，
+  也接受 `{id: {...}}` 映射）、可选 `default_start` / `default_goal`（地标 id 或坐标）。
+  校验越界坐标、非法标签、重复地标、别名冲突、默认起终点不可达后，输出与 `hub_default.json`
+  同构的导航图 JSON（另含 `landmark_labels` / `landmark_aliases`）。CLI：
+  `zhishuxing hub-import --source <file> --hub <id> --name <name> --out configs/... --register [--preview]`
+  按需 upsert 注册表并打印 ASCII 预览；`zhishuxing kb-ingest --hub <id>` 按注册表 `kb_hub`
+  解析默认源目录 `data/transfer_kb/<kb_hub>` 并写入语料 `hub` 字段，与 `GET /api/hubs` /
+  按 hub 检索/规划/导航加载端到端联通。
+- **高德 OD 提取共用 LLM 客户端策略。** `planning/amap.py` 的 `call_llm_extract_od` 走
+  `llm.adapters.build_openai_client`（读取 `SILICONFLOW_TIMEOUT`、httpx `trust_env=False`、
+  有界重试、结束时显式 `close()`）；LLM 返回的起终点为空或非字符串时回退
+  `extract_od_locally` 并标 `_source="regex"`。
+- **前端设计系统的单一事实源是 `docs/DESIGN.md`。** 令牌按角色拆分（`--brand-fill` /
+  `--brand-fill-hover` / `--brand-on` / `--brand-text` / `--brand-soft`、`--focus-ring`、
+  `--path-*`、`--fac-*`），`style.css`、`mobile_app.html`、`admin_login.html` 同名令牌同值，
+  对比度由 `tests/test_design_tokens.py` 按 WCAG 相对亮度公式断言；`docs/CODE-STYLE.md`
+  记录动效口径。设施「色+纹样+字」表（`FACILITY_STYLE`）与图例双端同值；跨端偏好字段集合
+  （移动端 `/api/chat` 发 `strategy/walk/crowd/note`、桌面只发 `strategy/walk/crowd`，后端
+  `profile_from_api_prefs` 对齐）、dialog 焦点语义、reduced-motion/reduced-transparency 覆盖
+  与常驻动画预算由 `tests/test_frontend_regression.py` 钉住；改令牌/结构同步设计文档与测试。
 - **路径只由 `config.py` 推导。** 产物走 `config.paths`（`ZHISHUXING_WORKSPACE` 可覆盖）；
   相对 CWD 的写法就是 bug。副作用：`web/mobile/` 也从 workspace 取，改 workspace 会让
   `/mobile` 变 404。

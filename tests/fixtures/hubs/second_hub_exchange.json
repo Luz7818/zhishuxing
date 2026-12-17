@@ -1,0 +1,25 @@
+{
+  "width": 16,
+  "height": 10,
+  "cell_size_m": 20,
+  "blocked": [
+    [4, 4], [4, 5],
+    [10, 0], [10, 1], [10, 2], [10, 3],
+    [10, 6], [10, 7], [10, 8], [10, 9]
+  ],
+  "cell_tags": {
+    "stairs": [[4, 3], [4, 6]],
+    "escalator": [[7, 5], [8, 5]],
+    "elevator": [[12, 4], [12, 5]],
+    "crowd": [[2, 5], [3, 5]]
+  },
+  "landmarks": [
+    {"id": "west_entry", "x": 1, "y": 5, "label": "西入口", "aliases": ["西口", "西入口"]},
+    {"id": "east_security", "x": 6, "y": 5, "label": "东安检", "aliases": ["安检", "主安检"]},
+    {"id": "east_restroom", "x": 9, "y": 2, "label": "东卫生间", "aliases": ["卫生间", "洗手间"]},
+    {"id": "east_elevator", "x": 12, "y": 5, "label": "东直梯", "aliases": ["直梯", "电梯", "无障碍电梯"]},
+    {"id": "east_gate", "x": 14, "y": 5, "label": "东闸机", "aliases": ["闸机", "地铁闸机"]}
+  ],
+  "default_start": "west_entry",
+  "default_goal": "east_gate"
+}

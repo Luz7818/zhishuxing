@@ -12,12 +12,17 @@ from __future__ import annotations
 import ipaddress
 import math
 import os
+import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from . import config as cfg
 from . import licensing
+
+# .env 读-改-写串行锁:waitress 多线程下两个并发保存不会互相覆盖对方的更新
+_ENV_WRITE_LOCK = threading.Lock()
 
 # 单个值长度上限：密钥/URL 都远小于此，超出即视为误粘贴或攻击载荷
 MAX_VALUE_LENGTH = 400
@@ -197,6 +202,7 @@ def read_state() -> Dict[str, Any]:
         "missing": missing,
         "ready": not missing,
         "capabilities": capabilities(),
+        "restart_required": [],
         "offline_demo_ready": True,
         "license": licensing.license_state(),
         "admin_auth_enabled": bool((os.environ.get("ADMIN_PASSWORD") or "").strip()),
@@ -291,36 +297,65 @@ def _backup(target: Path, content: str) -> Optional[Path]:
 def write_settings(updates: Mapping[str, str]) -> Dict[str, Any]:
     """原子写入 .env（写前备份）并热重载，使改动不重启服务即刻生效。
 
-    原子性：先写同目录临时文件，再 os.replace 覆盖目标 —— 中途崩溃只会留下一个 .tmp，
-    不会出现半截 .env 把整份配置毁掉。
+    并发安全：模块级锁串行化整个「读旧文件 → 合并 → 备份 → 临时文件 → 替换 → 热重载」，
+    waitress 多线程并发保存不同键时不会丢更新。
+    原子性：用 tempfile.mkstemp 在 .env 同目录生成唯一临时文件再 os.replace 覆盖目标；
+    失败时清理临时文件，不会留下半截 .env 或残骸。
     """
-    path = cfg.env_file_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    merged = _merge_env_text(existing, updates)
+    with _ENV_WRITE_LOCK:
+        path = cfg.env_file_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        existing = path.read_text(encoding="utf-8") if path.exists() else ""
+        merged = _merge_env_text(existing, updates)
 
-    backup_path = _backup(path, existing)
-    tmp_path = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-    tmp_path.write_text(merged, encoding="utf-8")
-    os.replace(tmp_path, path)
-    cfg.reload_env(path)
-    return {
-        "written": sorted(updates),
-        "env_file": str(path),
-        "backup_file": str(backup_path) if backup_path else "",
-        "reloaded": True,
-    }
+        backup_path = _backup(path, existing)
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.tmp-", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(merged)
+            os.replace(tmp_path, path)
+        except BaseException:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        cfg.reload_env(path)
+        return {
+            "written": sorted(updates),
+            "env_file": str(path),
+            "backup_file": str(backup_path) if backup_path else "",
+            "reloaded": True,
+        }
 
 
-def save_settings(payload: Mapping[str, Any]) -> Dict[str, Any]:
-    """POST /api/settings 的入口：校验 → 落盘 → 热重载 → 返回掩码后的最新状态。"""
+def save_settings(
+    payload: Mapping[str, Any],
+    *,
+    on_saved: Optional[Callable[[Mapping[str, str]], Any]] = None,
+    decorate_state: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """POST /api/settings 的入口：校验 → 落盘 → 热重载 → 保存后回调 → 返回掩码后的最新状态。
+
+    on_saved(updates) 供应用层把 SILICONFLOW_* 等变化同步到运行时适配器；回调异常不破坏
+    已完成的落盘结果。decorate_state(state) 用于让 capabilities 反映实际适配器状态。
+    """
     updates = validate_updates(payload)
     result = write_settings(updates)
+    if on_saved is not None:
+        try:
+            on_saved(updates)
+        except Exception as exc:
+            print(f"[settings] 保存后回调失败:{type(exc).__name__}")
     # JS Key / 安全密钥属前端注入项（模板里的 ZSX_CONFIG），变了就要让浏览器重新拉一次
     result["client_config_stale"] = any(
         key in updates for key in ("AMAP_JS_KEY", "AMAP_SECURITY_CODE")
     )
-    result["state"] = read_state()
+    state = read_state()
+    if decorate_state is not None:
+        state = decorate_state(state)
+    result["state"] = state
     return result
 
 

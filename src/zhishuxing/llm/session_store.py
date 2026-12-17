@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sqlite3
 import threading
@@ -70,12 +71,31 @@ class SessionStore:
         )
         self._conn.commit()
         self._saves_since_purge = 0
+        self._closed = False
 
     # ------------------------------------------------------------ 读写
 
+    @staticmethod
+    def _snapshot_session(session: Dict[str, Any]) -> Dict[str, Any]:
+        """为落库生成快照:PassengerProfile 显式转 dict,其余结构深拷贝,防序列化期间被并发改写。"""
+        snapshot: Dict[str, Any] = {}
+        for key, value in session.items():
+            if key == "profile" and value is not None:
+                to_dict = getattr(value, "to_dict", None)
+                snapshot[key] = to_dict() if callable(to_dict) else copy.deepcopy(value)
+            else:
+                snapshot[key] = copy.deepcopy(value)
+        return snapshot
+
     def save(self, session_id: str, session: Dict[str, Any]) -> None:
-        payload = json.dumps(session, ensure_ascii=False, default=str)
         with self._lock:
+            # 锁内快照再显式序列化:不再用 default=str 把对象悄悄存成 repr 字符串
+            snapshot = self._snapshot_session(session)
+            try:
+                payload = json.dumps(snapshot, ensure_ascii=False)
+            except (TypeError, ValueError) as exc:
+                print(f"[session] 会话载荷无法序列化,已拒绝落库:{type(exc).__name__}")
+                raise
             self._conn.execute(
                 "INSERT INTO sessions (session_id, updated_at, payload) VALUES (?, ?, ?) "
                 "ON CONFLICT(session_id) DO UPDATE SET updated_at=excluded.updated_at, "
@@ -146,5 +166,12 @@ class SessionStore:
         return cur.rowcount
 
     def close(self) -> None:
+        """释放 SQLite 连接句柄;幂等,可重复调用。"""
         with self._lock:
-            self._conn.close()
+            if self._closed:
+                return
+            self._closed = True
+            try:
+                self._conn.close()
+            except sqlite3.Error:
+                pass

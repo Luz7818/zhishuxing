@@ -1,0 +1,10 @@
+{
+  "width": 6,
+  "height": 4,
+  "cell_size_m": 10,
+  "blocked": [[99, 0]],
+  "cell_tags": {},
+  "landmarks": [
+    {"id": "a", "x": 0, "y": 0, "label": "A"}
+  ]
+}

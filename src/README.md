@@ -5,22 +5,22 @@
 
 包以 src-layout 打包（`pip install -e .`），入口 `zhishuxing = zhishuxing.cli:main`（复核：
 `pyproject.toml` 的 `[project.scripts]`）。`zhishuxing/__init__.py` 里的 `__version__` 与
-`pyproject.toml` 的 `version` 各自写了一份，当前都是 `2.12.0`（复核：
+`pyproject.toml` 的 `version` 各自写了一份，当前都是 `3.0.0`（复核：
 `python -c "import zhishuxing;print(zhishuxing.__version__)"`）。
 
 ## 文件清单
 
 `src/` 根下只有 `README.md`、包目录 `zhishuxing/`，以及生成物 `zhishuxing.egg-info/`。
-下表是包顶层那 6 个 `.py`。包内共 38 个 `.py` 且全部入库（复核：
+下表是包顶层那 6 个 `.py`。包内共 40 个 `.py` 且全部入库（复核：
 `find src/zhishuxing -name "*.py" -not -path "*__pycache__*" | wc -l` 与
-`git ls-files "src/**/*.py" | wc -l`，两条都输出 `38`）。
+`git ls-files "src/**/*.py" | wc -l`，两条都输出 `40`）。
 
 | 文件 | 干什么 | 被谁调用 |
 |---|---|---|
 | `__init__.py` | 只定义 `__version__`（桶导出已删：全仓符号一律从具体子模块导入） | `AGENTS.md` 的版本复核命令 |
 | `config.py` | 推导 workspace 根与全部产物路径；解析 `.env`；暴露 `amap_config()` / `siliconflow_config()` | 几乎每个模块（`import .. as cfg`） |
-| `settings.py` | 8 项托管配置的注册表、掩码回读、写入校验、`.env` 原子写与热重载、loopback 判定 | `webapp/app.py` 的 `/api/settings`、`cli.py` 的 `doctor` |
-| `cli.py` | 11 个子命令的 argparse 定义与派发，每个 `cmd_*` 内部才 import 重依赖 | 控制台脚本 `zhishuxing`；`tests/test_cli.py` |
+| `settings.py` | 8 项托管配置的注册表、掩码回读、写入校验、`.env` 原子写与热重载（模块级锁 + 唯一临时文件 + 保存后回调）、loopback 判定 | `webapp/app.py` 的 `/api/settings`、`cli.py` 的 `doctor` |
+| `cli.py` | 12 个子命令的 argparse 定义与派发，每个 `cmd_*` 内部才 import 重依赖 | 控制台脚本 `zhishuxing`；`tests/test_cli.py` |
 | `licensing.py` | 离线授权：HMAC 签名 license 的校验、状态机（missing/valid/expiring/grace/expired/invalid）、`ensure_serve_allowed()` 拒启 | `cli.py` 的 `license`/`serve`、`settings.py` 状态展示、`webapp` |
 | `verify.py` | 部署验收：本地体检或 `--url` 探测运行实例，出 markdown 验收报告 | `cli.py` 的 `verify` |
 
@@ -33,7 +33,7 @@
 | 子目录 | 负责 |
 |---|---|
 | `zhishuxing/` | 整个 Python 包：6 个顶层模块 + 下面 6 个子包，入口是 `cli.py` |
-| `zhishuxing/core/` | 7 个 `.py`：A* 导航、场景解析、客流撒点、行人引导仿真、面板编排、GIF 动图。不依赖 torch，不依赖网络 |
+| `zhishuxing/core/` | 9 个 `.py`：A* 导航、枢纽注册表与交换 JSON 导入器、场景解析、客流撒点、行人引导仿真、面板编排、GIF 动图。不依赖 torch，不依赖网络 |
 | `zhishuxing/rl/` | 7 个 `.py`：MADDPG/MATD3 算法、网络与回放池、Unity 环境封装、训练循环、推理运行时 |
 | `zhishuxing/llm/` | 7 个 `.py`：需求档案、BM25 经验检索、回答编排、适配器（Mock 与 SiliconFlow）、动作协议、会话持久化 |
 | `zhishuxing/analysis/` | 5 个 `.py`：7 类报告、合成数据、绘图与字体、CSV IO。全仓唯一一份实现 |
@@ -47,7 +47,9 @@
 
 | 文件 | 干什么 | 被谁调用 |
 |---|---|---|
-| `navigation.py` | 导航图加载与 A*：4 邻接 + 曼哈顿启发式；`RouteCostSpec` 承载标签罚项/禁行标签/软必经点；`plan_with_preferences()` 做偏好加权、软必经取舍与硬约束降级；`resolve_hub_landmark()` 把「A口/安检/直梯」等中文说法映射到坐标 | `system.py`、`simulation.py`、`flow.py`、`webapp/service.py`、`llm/assistant.py`、`llm/profile.py` |
+| `navigation.py` | 导航图加载与 A*：4 邻接 + 曼哈顿启发式；`RouteCostSpec` 承载标签罚项/禁行标签/软必经点；`plan_with_preferences()` 做偏好加权、软必经取舍与硬约束降级；`resolve_hub_landmark()` 把「A口/安检/直梯」等中文说法映射到坐标（支持按枢纽的 `landmark_labels`/`landmark_aliases`） | `system.py`、`simulation.py`、`flow.py`、`webapp/service.py`、`llm/assistant.py`、`llm/profile.py` |
+| `hubs.py` | 多枢纽注册表 `configs/hubs.json`：`load_registry()` 校验 id/相对导航图路径（拒绝穿越）并回退内置 `shenzhen_north -> hub_default.json` | `webapp/service.py`、`cli.py`、`core/hub_import.py` |
+| `hub_import.py` | 平面图/CAD 交换 JSON 校验与转换（纯标准库）：越界/非法标签/重复地标/别名冲突/默认起终点不可达报 `HubImportError`，输出与 `hub_default.json` 同构的导航图 | `cli.py hub-import`、`tests/test_hub_import.py` |
 | `scenarios.py` | `PassengerGroup` 数据类与场景解析：`start_landmark`/坐标两种写法都能读 | `cli.py`（demo/simulate/smoke）、`service.py` |
 | `flow.py` | 按释放时间沿路径撒乘客 + 随机扩散，产出归一化的动态客流矩阵 | `system.py` |
 | `simulation.py` | 行人级多智能体引导仿真：观测 `[dx,dy,vx,vy,3×邻近相对位置]`（`OBS_DIM=10`）、动作 `[前进,转向]` 且转向按整档 90° 量化；策略经 `PolicyProtocol` 注入，`HeuristicPolicy` 是内置回退 | `rl/runtime.py`、`cli.py simulate`、`service.py` |
@@ -109,6 +111,6 @@
 
 - `src/zhishuxing.egg-info/`：`pip install -e .` 的生成物，已被 `.gitignore` 的 `*.egg-info/` 排除，
   手改无意义，重装即覆盖。
-- `rl/envs.py` 的顶层 `mlagents_envs` 导入：不要"顺手"改成惰性导入，`runner.py` 依赖它
-  在训练启动前就暴露环境问题。
+- `rl/envs.py` 的 `_mlagents_imports()` 懒加载：不要改回顶层 `import mlagents_envs`——未装时
+  `zhishuxing train` 在 `Env()` 构造处给出带源码安装指引的 `ModuleNotFoundError`，其余功能不受影响。
 - `analysis/plotting.py` 的 `matplotlib.use("Agg")`：去掉后无头环境会在报告渲染处挂住。

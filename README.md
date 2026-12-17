@@ -3,9 +3,7 @@
 > 用途：第一次打开这个仓库的人。看完知道它是什么、能不能解决你的问题、怎么立刻跑起来。
 > 要真的用起来或改它，看 [上手手册](docs/GET-START.md)；被本文引用的事实以 [AGENTS.md](AGENTS.md) 为准。
 
-<p align="center">
-  <img src="src/zhishuxing/webapp/static/assets/logo-full.svg" alt="智枢星" width="360" />
-</p>
+<p align="center"><img src="src/zhishuxing/webapp/static/assets/logo-full.svg" alt="智枢星" width="360" /></p>
 
 面向大型综合交通枢纽（演示场景为深圳北站）的换乘引导系统：**高峰动态客流下，乘客带着各自的
 个性化需求怎么快速、舒适地完成站内换乘**。乘客用口语说需求（赶时间、优先直梯、途经卫生间、
@@ -13,7 +11,7 @@
 解释「为什么这样走符合你的需求」。引导策略由 MADDPG 多智能体强化学习训练，
 没有训练权重时自动回退启发式并如实标注。
 
-**267 个测试通过 · 11 个 CLI 子命令 · 27 个路由注册（26 条不同路径）· 7 类分析报告（复核：`AGENTS.md` 的「当前状态」）**
+**446 个测试通过 · 12 个 CLI 子命令 · 28 个路由注册（27 条不同路径）· 7 类分析报告（复核：`AGENTS.md` 的「当前状态」）**
 
 ## 30 秒跑通
 
@@ -57,11 +55,10 @@ Windows 下也可直接双击根目录 [launcher.bat](launcher.bat)：未运行�
 `dist/zhishuxing-<版本>-win64-portable.zip`，解压即用、删除即卸载。构建细节见
 [packaging/README.md](packaging/README.md)。
 
-缺依赖时的降级是设计好的：没装 `torch` 时 RL 的 6 个用例跳过而非失败、策略回退启发式；
-没装 `mlagents_envs` 只有 `train` 用不了；没装 `openai` 或没配 LLM 密钥时对话走 Mock 模板，
-响应里如实标注当前是本地模板模式。
+缺依赖时的降级是设计好的：没装 `torch` 时 RL 运行时 10 个用例（`tests/test_rl_runtime.py` 9 个 + `tests/test_api.py` 1 个）跳过而非失败、策略回退启发式；没装
+`mlagents_envs` 只有 `train` 用不了；没装 `openai` 或没配 LLM 密钥时对话走 Mock 模板并如实标注。
 
-## 11 个子命令
+## 12 个子命令
 
 | 命令 | 一句职责 |
 |---|---|
@@ -73,7 +70,8 @@ Windows 下也可直接双击根目录 [launcher.bat](launcher.bat)：未运行�
 | `serve` | 起 Web 控制台与 PWA（`--production` 用 waitress 托管；监听非本机时默认关闭密钥写入） |
 | `smoke` | 不占端口的 API 冒烟检查，改完后端最先跑它 |
 | `doctor` | 配置体检：8 项托管配置的状态、当前降级行为；退出码 0 就绪 / 1 有缺失 |
-| `kb-ingest` | 把 txt/md/html 换乘经验清洗入库为 JSONL 语料，`--query` 可当场自检检索 |
+| `kb-ingest` | 把 txt/md/html 换乘经验清洗入库为 JSONL 语料（`--hub` 按枢纽解析源目录，`--query` 可当场自检检索） |
+| `hub-import` | 从平面图/CAD 交换 JSON 导入枢纽导航图并可选注册到 `configs/hubs.json`，`--preview` 输出 ASCII 预览 |
 | `license` | 查看授权状态；`--file` 激活授权文件到 workspace（无授权 = 试用模式，全功能可用） |
 | `verify` | 部署验收：本地体检（默认）或 `--url` 探测运行实例；出验收报告，退出码 0 通过 / 1 未通过 |
 
@@ -89,7 +87,13 @@ Windows 下也可直接双击根目录 [launcher.bat](launcher.bat)：未运行�
   系统分享、触感反馈与应用内「安装到主屏」引导（个人中心）；调 `/api/chat(+reset)`、`/api/settings`、
   `/api/navigation/*`、`/api/scenarios`、`/api/dashboard/run`，后端不可用时回退演示数据。
 
-全部 HTTP 路由（27 个注册 / 26 条不同路径）的逐条清单见[上手手册](docs/GET-START.md)第 3.3 节，
+两端的令牌、信号色语义、设施「色+纹样+字」三元编码与刻度以 [docs/DESIGN.md](docs/DESIGN.md) 为
+单一事实源（「站厅白昼 / 夜间调度」双主题、WCAG AA 对比度基线）；多枢纽由 `configs/hubs.json` 注册表
+驱动：`GET /api/hubs` 与 `/api/chat`、`/api/plan`、`/api/navigation/load`、`/api/navigation/plan` 接受
+可选 `hub` 参数（未知 400，不传走当前激活/默认枢纽），`zhishuxing hub-import` 导入交换 JSON 并注册；
+`POST /api/settings` 保存后热同步 LLM 适配器（清空切回 Mock，响应带 `restart_required: []`）。
+
+全部 HTTP 路由（28 个注册 / 27 条不同路径）的逐条清单见[上手手册](docs/GET-START.md)第 3.3 节，
 以 `src/zhishuxing/webapp/app.py` 为准。
 
 ## 商用交付
@@ -114,7 +118,7 @@ Windows 下也可直接双击根目录 [launcher.bat](launcher.bat)：未运行�
 | `data/` | 知识库语料与入库参考产物；`outputs` `model` `runs` 是运行时目录 |
 | `web/` | 移动端 PWA 静态文件 |
 | `unity/` | Unity 侧智能体脚本与接入说明（不是可构建工程） |
-| `tests/` | pytest 套件，按链路分 19 个测试文件（另有 conftest.py） |
+| `tests/` | pytest 套件，按链路分 21 个测试文件（另有 conftest.py 与 `tests/fixtures/` 夹具） |
 | `scripts/` | 品牌图标渲染与厂商侧授权签发（PWA 图标 / favicon / license 签发工具） |
 | `packaging/` | 交付物打包一条链：Windows exe（桌面版 onedir / 兼容 onefile）+ 便携 zip + 私有化 Docker 交付包 + 构建入口与生成资产 |
 | `legacy/` | 历史归档：迁移前的 Streamlit 原型（`ui/`）与行人仿真向量化基准（`code_optimization/`） |
@@ -130,9 +134,8 @@ CSV)。适合课程/竞赛演示、毕业设计与算法迭代实验;面向真�
 
 ## 已知做不到什么
 
-1. **RL 训练需要你自己提供 Unity 场景**：仓库里的 `unity/` 只有智能体脚本，没有工程文件，
-   也没构建过。`mlagents_envs` 在 PyPI 上没有 1.x 版本，要从源码安装，否则 `train` 直接报
-   `ModuleNotFoundError`。不训练时引导仿真是启发式回退。
+1. **RL 训练需要你自己提供 Unity 场景**：仓库里的 `unity/` 只有智能体脚本、没有工程文件也没构建过；
+   `mlagents_envs` 无 PyPI 1.x 版本须从源码装，否则 `train` 报 `ModuleNotFoundError`；不训练时仿真启发式回退。
 2. **分析图默认是固定种子的合成数据**,但 2.2.0 起支持真实数据:把客流 CSV 按
    [data/real/README.md](data/real/README.md) 的约定放入 `data/real/`,heatmap/transfer/efficiency
    自动改用真实数据并在输出与图题标注来源;缺文件时回退合成。换乘米数按 `cell_size_m = 30` 换算,是示意值。
@@ -145,9 +148,8 @@ CSV)。适合课程/竞赛演示、毕业设计与算法迭代实验;面向真�
 ## 环境要求
 
 Python ≥ 3.10（CI 跑 3.11 与 3.12）。必需依赖 5 个：`numpy`、`matplotlib`、`flask`、`waitress`、
-`requests`。可选：`.[train]` → torch + tensorboard，`.[llm]` → openai，`.[desktop]` → pywebview
-（桌面版窗口壳），`.[dev]` → pytest。密钥走
-环境变量或根目录 `.env`（零第三方 dotenv 依赖，自己解析），配置项与作用见 [.env.example](.env.example)。
+`requests`。可选：`.[train]` → torch + tensorboard，`.[llm]` → openai，`.[desktop]` → pywebview，
+`.[dev]` → pytest + Pillow。密钥走环境变量或根目录 `.env`（零第三方 dotenv 依赖），配置项见 [.env.example](.env.example)。
 
 ## 许可
 

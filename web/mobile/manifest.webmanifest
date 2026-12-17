@@ -3,7 +3,7 @@
   "short_name": "智枢星",
   "start_url": "./mobile_app.html",
   "display": "standalone",
-  "background_color": "#eef4ff",
+  "background_color": "#f5f6fa",
   "theme_color": "#4f46e5",
   "lang": "zh-CN",
   "description": "交通枢纽智慧换乘引导的移动端表层演示应用",

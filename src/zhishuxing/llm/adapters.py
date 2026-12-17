@@ -9,9 +9,54 @@ import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Optional, Protocol
+from typing import Any, Dict, Optional, Protocol, Tuple
 
 from .. import config as cfg
+
+# 真实 LLM 客户端的有界重试上限(SDK 内部重试):慢端点场景下最多多等一轮,不叠加默认 2 次长等待
+LLM_MAX_RETRIES = 1
+
+
+def build_openai_client(
+    api_key: str,
+    base_url: Optional[str] = None,
+    *,
+    timeout: Optional[float] = None,
+) -> Tuple[Any, Any, float]:
+    """构造统一策略的 OpenAI 兼容客户端(真实适配器与 OD 提取共用)。
+
+    - timeout 缺省读取 cfg.siliconflow_config()["timeout"](SILICONFLOW_TIMEOUT,非法值已兜底);
+    - httpx.Client(trust_env=False, timeout=...) 忽略系统代理,连接池由调用方 close();
+    - max_retries=LLM_MAX_RETRIES 有界重试。
+
+    返回 (client, http_client, timeout)。openai 未安装时 import 阶段抛 ImportError,
+    由调用方转成各自的可读提示/降级;构造 OpenAI 失败时会先关闭已建的 http_client。
+    """
+    from openai import OpenAI
+
+    import httpx
+
+    if timeout is None:
+        conf = cfg.siliconflow_config()
+        resolved_timeout = float(conf.get("timeout") or 60.0)
+    else:
+        resolved_timeout = float(timeout)
+    http_client = httpx.Client(trust_env=False, timeout=resolved_timeout)
+    try:
+        client = OpenAI(
+            api_key=api_key,
+            base_url=base_url or None,
+            timeout=resolved_timeout,
+            max_retries=LLM_MAX_RETRIES,
+            http_client=http_client,
+        )
+    except BaseException:
+        try:
+            http_client.close()
+        except Exception:
+            pass
+        raise
+    return client, http_client, resolved_timeout
 
 
 class LLMAdapter(Protocol):
@@ -116,6 +161,10 @@ class MockLLMAdapter:
         suffix = "（要求 JSON 输出）" if json_mode else ""
         return f"[Mock模型] 已收到消息{suffix}：{last_user[:120]}"
 
+    def close(self) -> None:
+        """占位适配器无持久连接,统一生命周期接口的空操作。"""
+        return None
+
 
 @dataclass
 class SiliconFlowLLMAdapter:
@@ -145,20 +194,22 @@ class SiliconFlowLLMAdapter:
                 "未配置 SILICONFLOW_API_KEY 环境变量；请配置密钥或使用 MockLLMAdapter。"
             )
         try:
-            from openai import OpenAI
+            # 共享客户端工厂:trust_env=False 忽略系统代理(校园端点直连可达,走代理会被网关拦截)、
+            # 读取 SILICONFLOW_TIMEOUT 防慢端点占满线程池、有界重试由工厂统一设置
+            client, http_client, timeout = build_openai_client(
+                self.api_key, self.base_url, timeout=float(conf.get("timeout") or 60.0)
+            )
         except ImportError as exc:
             raise RuntimeError("使用 SiliconFlowLLMAdapter 需要安装 openai 包（pip install .[llm]）。") from exc
-        # trust_env=False:忽略环境里的 HTTP(S)_PROXY —— 校园端点直连可达,
-        # 走系统代理出口反而会被网关按来源 IP 拦截(实测返回"请通过校园网/VPN访问"拦截页)。
-        # 进程启动时代理环境变量的快照因此不再影响 LLM 调用。
-        import httpx
-
-        # 超时可配置(SILICONFLOW_TIMEOUT,config._llm_timeout 已兜底非法值),
-        # 防慢端点按 60s 硬超时占满 waitress 线程池
-        self._timeout = float(conf.get("timeout") or 60.0)
-        self._http_client = httpx.Client(trust_env=False, timeout=self._timeout)
-        self._client = OpenAI(api_key=self.api_key, base_url=self.base_url,
-                              http_client=self._http_client)
+        old_http_client = getattr(self, "_http_client", None)
+        self._timeout = timeout
+        self._http_client = http_client
+        self._client = client
+        if old_http_client is not None and old_http_client is not self._http_client:
+            try:
+                old_http_client.close()
+            except Exception:
+                pass
         return {
             "status": "loaded",
             "model_id": self.model_id,
@@ -228,12 +279,28 @@ class SiliconFlowLLMAdapter:
             # 只对连接类失败(超时/连接错误/陈旧连接池)重建客户端后重试一次;
             # openai SDK 把传输层错误包成这两类,4xx/5xx 等响应类失败(APIStatusError)
             # 原样抛出交上层降级,不再白等一次重试(防慢端点占满线程池配套)
-            import httpx
-
-            self._http_client = httpx.Client(trust_env=False, timeout=self._timeout)
-            from openai import OpenAI
-            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url,
-                                  http_client=self._http_client)
+            old_http_client = self._http_client
+            client, http_client, _timeout = build_openai_client(
+                self.api_key, self.base_url, timeout=self._timeout
+            )
+            self._http_client = http_client
+            self._client = client
+            if old_http_client is not None and old_http_client is not http_client:
+                try:
+                    old_http_client.close()
+                except Exception:
+                    pass
             response = self._client.chat.completions.create(**kwargs)
         return response.choices[0].message.content or ""
+
+    def close(self) -> None:
+        """释放 httpx 连接池并清空客户端引用;幂等,切换/清空密钥时由服务层调用。"""
+        http_client = getattr(self, "_http_client", None)
+        if http_client is not None:
+            try:
+                http_client.close()
+            except Exception:
+                pass
+        self._http_client = None
+        self._client = None
 

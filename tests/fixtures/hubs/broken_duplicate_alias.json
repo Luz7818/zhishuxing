@@ -1,0 +1,11 @@
+{
+  "width": 8,
+  "height": 4,
+  "cell_size_m": 10,
+  "blocked": [],
+  "cell_tags": {},
+  "landmarks": [
+    {"id": "restroom_a", "x": 1, "y": 1, "label": "卫生间A", "aliases": ["卫生间"]},
+    {"id": "restroom_b", "x": 6, "y": 1, "label": "卫生间B", "aliases": ["卫生间"]}
+  ]
+}

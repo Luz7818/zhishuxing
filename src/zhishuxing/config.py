@@ -11,9 +11,14 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+# 枢纽标识(同时用作 data/transfer_kb/<hub> 目录名):1-64 位字母数字/-/_ ,防路径注入
+_HUB_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+DEFAULT_KB_HUB = "shenzhen_north"
 
 
 def env_file_path() -> Path:
@@ -99,6 +104,14 @@ class Paths:
     webapp_dir: Path = field(default_factory=lambda: PACKAGE_DIR / "webapp")
     mobile_dir: Path = field(default_factory=lambda: WORKSPACE_ROOT / "web" / "mobile")
 
+    def __post_init__(self) -> None:
+        # workspace 内的目录一律从 root 推导:Paths(root=临时目录) 时 configs/data/mobile
+        # 不会仍指向 import 期的 WORKSPACE_ROOT(测试隔离/多 workspace 必需)。
+        self.root = Path(self.root)
+        self.configs = self.root / "configs"
+        self.data = self.root / "data"
+        self.mobile_dir = self.root / "web" / "mobile"
+
     @property
     def samples(self) -> Path:
         return self.data / "samples"
@@ -136,10 +149,15 @@ class Paths:
         """入库后的换乘经验语料(JSONL)。"""
         return self.kb_dir / "corpus.jsonl"
 
-    @property
-    def kb_sources_dir(self) -> Path:
-        """手工整理的换乘经验源文档目录(txt/md/html,kb-ingest 的默认输入)。"""
-        return self.kb_dir / "shenzhen_north"
+    def kb_sources_dir(self, hub: str = DEFAULT_KB_HUB) -> Path:
+        """某枢纽的换乘经验源文档目录(txt/md/html,kb-ingest 的默认输入)。
+
+        按 hub 解析为 data/transfer_kb/<hub>:多枢纽并存时各用各的目录,不再硬编码
+        shenzhen_north;hub 标识先过格式校验,防 "../" 之类的路径穿越。
+        """
+        if not isinstance(hub, str) or not _HUB_ID_RE.fullmatch(hub.strip()):
+            raise ValueError("hub 标识格式非法（1-64 位字母数字或 -_）")
+        return self.kb_dir / hub.strip()
 
     def ensure_runtime_dirs(self) -> None:
         for directory in (self.outputs, self.model_dir, self.runs_dir):

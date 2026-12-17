@@ -16,7 +16,11 @@ TAG_LABELS: Dict[str, str] = {
     "crowd": "拥挤区",
 }
 
-LANDMARK_LABELS: Dict[str, str] = {
+# 默认枢纽（深圳北站 hub_default.json）的地标中文标签与中文别名表。
+# 多枢纽：导航图 JSON 可带可选的 landmark_labels / landmark_aliases 字段覆盖默认值
+# （见 core/hubs.py 与 core/hub_import.py 的交换 schema）；未提供时回退到这里，
+# 因此未改动的 hub_default.json 行为与历史完全一致。
+DEFAULT_LANDMARK_LABELS: Dict[str, str] = {
     "entry_a": "A入口",
     "entry_b": "B入口",
     "security": "主安检",
@@ -33,7 +37,7 @@ LANDMARK_LABELS: Dict[str, str] = {
 }
 
 # 中文说法 → 地标名(顺序敏感:具体词在前,避免"A口"被"安检"之类宽泛词抢先)
-HUB_LANDMARK_ALIASES: List[Tuple[str, str]] = [
+DEFAULT_HUB_LANDMARK_ALIASES: List[Tuple[str, str]] = [
     ("A出口", "entry_a"),
     ("A口", "entry_a"),
     ("B出口", "entry_b"),
@@ -49,6 +53,10 @@ HUB_LANDMARK_ALIASES: List[Tuple[str, str]] = [
     ("洗手间", "restroom_a"),
     ("直梯", "elevator_a"),
 ]
+
+# 兼容历史导入名：仍是默认枢纽的标签/别名表；运行期请优先用 NavigationMap 上的方法
+LANDMARK_LABELS = DEFAULT_LANDMARK_LABELS
+HUB_LANDMARK_ALIASES = DEFAULT_HUB_LANDMARK_ALIASES
 
 
 @dataclass
@@ -77,12 +85,36 @@ class NavigationMap:
     # 设施语义层:tag -> 格子列表(如 stairs/escalator/elevator/crowd),blocked 之外的第二类"可走但有代价"语义
     cell_tags: Dict[str, List[Point]] = field(default_factory=dict)
     cell_size_m: float = 30.0
+    # 枢纽自定义地标中文标签/中文别名(可选;为空时回退默认枢纽表,保持单枢纽行为不变)
+    landmark_labels: Dict[str, str] = field(default_factory=dict)
+    landmark_aliases: List[Tuple[str, str]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         # blocked 全仓只读(无 append/extend/add 写入),可放心缓存:
         # A* 热路径每展开一个邻居都走 is_valid → _blocked_set,
         # 不缓存时每次访问都重建 set(实测占规划耗时约 2/3,PERF-05)
         self._blocked_cache: Optional[frozenset] = None
+
+    def landmark_label(self, name: str) -> str:
+        """当前枢纽的地标中文标签:优先本枢纽 landmark_labels,再回退默认枢纽表/原名。"""
+        return self.landmark_labels.get(name) or DEFAULT_LANDMARK_LABELS.get(name) or name
+
+    def effective_aliases(self) -> List[Tuple[str, str]]:
+        """当前枢纽的别名表:导航图自带别名时只用它,否则走默认枢纽表。"""
+        return list(self.landmark_aliases) if self.landmark_aliases else list(DEFAULT_HUB_LANDMARK_ALIASES)
+
+    def resolve_landmark_name(self, text: str) -> Optional[str]:
+        """中文地标/设施说法 → 当前枢纽的地标名(先精确地标名,再按别名表)。"""
+        stripped = (text or "").strip()
+        if not stripped:
+            return None
+        for name in self.landmarks:
+            if name and name in stripped:
+                return name
+        for keyword, landmark in self.effective_aliases():
+            if keyword in stripped and landmark in self.landmarks:
+                return landmark
+        return None
 
     def is_valid(self, node: Point) -> bool:
         x, y = node
@@ -107,22 +139,19 @@ class NavigationMap:
         ]
 
 
-def landmark_label(name: str) -> str:
-    return LANDMARK_LABELS.get(name, name)
+def landmark_label(name: str, nav_map: Optional[NavigationMap] = None) -> str:
+    """地标中文标签：传 nav_map 时按该枢纽的标签表解析，否则用默认枢纽表。"""
+    if nav_map is not None:
+        return nav_map.landmark_label(name)
+    return DEFAULT_LANDMARK_LABELS.get(name, name)
 
 
 def resolve_hub_landmark(text: str, nav_map: NavigationMap) -> Optional[Point]:
-    """中文地标/设施说法 → 网格坐标;先精确匹配地标名,再按别名表。"""
-    stripped = (text or "").strip()
-    if not stripped or nav_map is None:
+    """中文地标/设施说法 → 网格坐标;先精确匹配地标名,再按该枢纽的别名表。"""
+    if nav_map is None:
         return None
-    for name, point in nav_map.landmarks.items():
-        if name and name in stripped:
-            return point
-    for keyword, landmark in HUB_LANDMARK_ALIASES:
-        if keyword in stripped and landmark in nav_map.landmarks:
-            return nav_map.landmarks[landmark]
-    return None
+    name = nav_map.resolve_landmark_name(text)
+    return nav_map.landmarks.get(name) if name is not None else None
 
 
 class NavigationAdapter:
@@ -135,6 +164,28 @@ class NavigationAdapter:
         with open(path, "r", encoding="utf-8") as file:
             payload = json.load(file)
 
+        raw_labels = payload.get("landmark_labels") or {}
+        if not isinstance(raw_labels, dict):
+            raise ValueError("导航图 landmark_labels 应为对象")
+        landmark_labels: Dict[str, str] = {}
+        for key, value in raw_labels.items():
+            if not isinstance(key, str) or not isinstance(value, str) or not value.strip():
+                raise ValueError("导航图 landmark_labels 键值应为非空字符串")
+            landmark_labels[key] = value.strip()
+
+        raw_aliases = payload.get("landmark_aliases") or []
+        if not isinstance(raw_aliases, list):
+            raise ValueError("导航图 landmark_aliases 应为 [中文词, 地标名] 数组")
+        landmark_aliases: List[Tuple[str, str]] = []
+        for item in raw_aliases:
+            if (
+                not isinstance(item, (list, tuple))
+                or len(item) != 2
+                or not all(isinstance(part, str) and part.strip() for part in item)
+            ):
+                raise ValueError("导航图 landmark_aliases 每项应为 [中文词, 地标名] 两个非空字符串")
+            landmark_aliases.append((item[0].strip(), item[1].strip()))
+
         nav_map = NavigationMap(
             width=int(payload["width"]),
             height=int(payload["height"]),
@@ -142,6 +193,8 @@ class NavigationAdapter:
             landmarks={k: tuple(v) for k, v in payload.get("landmarks", {}).items()},
             cell_tags={k: [tuple(p) for p in v] for k, v in payload.get("cell_tags", {}).items()},
             cell_size_m=float(payload.get("cell_size_m", 30.0)),
+            landmark_labels=landmark_labels,
+            landmark_aliases=landmark_aliases,
         )
         self.map = nav_map
         return nav_map
@@ -190,8 +243,13 @@ class NavigationAdapter:
         start: Point,
         goal: Point,
         cost_spec: Optional[RouteCostSpec] = None,
+        via: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """偏好感知规划:加权 A* + 软必经点取舍 + 硬约束不可行时自动降级。
+
+        via 为硬必经地标名列表(如 ["security"]):与偏好走同一条规划管线 ——
+        软必经(卫生间等)、禁用设施不可达时的重罚放宽、notes/soft_via/degraded/
+        tags_on_path 回填对 via 分支同样生效,不再绕过偏好规划。
 
         返回 {route, length, cost, meters, degraded, tags_on_path, soft_via, notes}。
         """
@@ -201,8 +259,32 @@ class NavigationAdapter:
         notes: List[str] = []
         degraded = False
 
+        waypoint_points: List[Point] = []
+        for name in via or []:
+            waypoint = self.map.landmarks.get(name)
+            if waypoint is None:
+                # ValueError 走路由层 400:未知 via 是客户端可修正的输入错误
+                raise ValueError(f"未找到地标: {name}")
+            waypoint_points.append(waypoint)
+
+        def build_route(active_spec: RouteCostSpec) -> Tuple[List[Point], float]:
+            if not waypoint_points:
+                return self._astar_with_cost(start, goal, active_spec)
+            route_list: List[Point] = []
+            total_cost = 0.0
+            current = start
+            for target in waypoint_points + [goal]:
+                segment, segment_cost = self._astar_with_cost(current, target, active_spec)
+                total_cost += segment_cost
+                if route_list:
+                    route_list.extend(segment[1:])
+                else:
+                    route_list.extend(segment)
+                current = target
+            return route_list, total_cost
+
         try:
-            route, cost = self._astar_with_cost(start, goal, spec)
+            route, cost = build_route(spec)
         except RuntimeError:
             if not spec.forbidden_tags:
                 raise
@@ -214,13 +296,15 @@ class NavigationAdapter:
                 soft_via_landmarks=spec.soft_via_landmarks,
                 soft_via_tolerance=spec.soft_via_tolerance,
             )
-            route, cost = self._astar_with_cost(start, goal, relaxed)
+            route, cost = build_route(relaxed)
 
         direct_cost = cost
         direct_length = len(route)
         soft_via_info: Dict[str, Any] = {}
         if spec.soft_via_landmarks:
-            via_route, via_cost, via_point, via_name = self._best_soft_via_route(start, goal, spec)
+            via_route, via_cost, via_point, via_name = self._best_soft_via_route(
+                start, goal, spec, waypoint_points=waypoint_points
+            )
             if via_route and via_cost <= direct_cost * spec.soft_via_tolerance:
                 route, cost = via_route, via_cost
                 extra_m = int(round((via_cost - direct_cost) * self.map.cell_size_m))
@@ -231,7 +315,7 @@ class NavigationAdapter:
                     "extra_cost": round(via_cost - direct_cost, 2),
                 }
                 notes.append(
-                    f"已按需求途经{landmark_label(via_name)}"
+                    f"已按需求途经{self.map.landmark_label(via_name)}"
                     + (f"(多绕约 {extra_m} 米)" if extra_m > 0 else "(顺路)")
                 )
             elif via_point is not None:
@@ -242,7 +326,7 @@ class NavigationAdapter:
                     "extra_cost": round(via_cost - direct_cost, 2) if via_cost is not None else None,
                 }
                 notes.append(
-                    f"顺路绕行到{landmark_label(via_name)}要多走不少路,本次未纳入路线;可到站后按指引前往"
+                    f"顺路绕行到{self.map.landmark_label(via_name)}要多走不少路,本次未纳入路线;可到站后按指引前往"
                 )
 
         route_points = [tuple(p) for p in route]
@@ -325,9 +409,15 @@ class NavigationAdapter:
         start: Point,
         goal: Point,
         spec: RouteCostSpec,
+        waypoint_points: Optional[List[Point]] = None,
     ) -> Tuple[Optional[List[Point]], Optional[float], Optional[Point], str]:
-        """在软必经地标组中找代价最低的绕行方案(只试离起终点最近的几个候选)。"""
+        """在软必经地标组中找代价最低的绕行方案(只试离起终点最近的几个候选)。
+
+        支持硬必经点(waypoint_points):软必经点可插入起点→必经点→终点的任意一段;
+        无硬必经点时退化为原有的 start → soft_via → goal 两段求解。
+        """
         assert self.map is not None
+        anchors: List[Point] = [start] + list(waypoint_points or []) + [goal]
         best: Tuple[Optional[List[Point]], Optional[float], Optional[Point], str] = (None, None, None, "")
         for via_name in spec.soft_via_landmarks:
             candidates = self.map.landmarks_by_prefix(via_name)
@@ -335,15 +425,28 @@ class NavigationAdapter:
                 continue
             candidates.sort(key=lambda item: self._manhattan(start, item[1]) + self._manhattan(item[1], goal))
             for name, point in candidates[:3]:
-                try:
-                    head = self._astar_with_cost(start, point, spec)
-                    tail = self._astar_with_cost(point, goal, spec)
-                except (RuntimeError, ValueError):
-                    continue
-                total_cost = head[1] + tail[1]
-                if best[1] is None or total_cost < best[1]:
-                    route = head[0] + tail[0][1:]
-                    best = (route, total_cost, point, name)
+                point_route: Optional[List[Point]] = None
+                point_cost: Optional[float] = None
+                for position in range(len(anchors) - 1):
+                    sequence = anchors[: position + 1] + [point] + anchors[position + 1 :]
+                    route_parts: List[Point] = []
+                    total_cost = 0.0
+                    current = sequence[0]
+                    try:
+                        for target in sequence[1:]:
+                            segment, segment_cost = self._astar_with_cost(current, target, spec)
+                            total_cost += segment_cost
+                            if route_parts:
+                                route_parts.extend(segment[1:])
+                            else:
+                                route_parts.extend(segment)
+                            current = target
+                    except (RuntimeError, ValueError):
+                        continue
+                    if point_cost is None or total_cost < point_cost:
+                        point_route, point_cost = route_parts, total_cost
+                if point_route is not None and (best[1] is None or point_cost < best[1]):
+                    best = (point_route, point_cost, point, name)
         return best
 
     def _neighbors(self, node: Point) -> List[Point]:
